@@ -74,7 +74,7 @@ Touch any tile **as the owner** to open the menu:
 |--------|--------------|
 | **Toggle Cell** | Flips the last tile you touched on/off. |
 | **Mode** | Cycles **PAINT → LIFE → DRAW → PAINT**. |
-| **Colors** | Cycles the color scheme: **Classic** (solid green) → **Dance** (warm age heatmap: white → yellow → orange → magenta → deep blue) → **Neon** (neon age heatmap with brighter glow: cyan → magenta → lime → violet → orange). |
+| **Colors** | Cycles the color scheme: **Classic** (solid green) → notecard age heatmaps (default **Dance**, **Neon**) → **Rainbow** (diagonal rainbow that scrolls on its own, even while paused) → back to Classic. |
 | **Step** | Advances exactly one generation. |
 | **Speed…** | Opens a text box; enter generations per minute (**0 = paused**, max 240). |
 | **Reset** | Clears the whole board. |
@@ -106,7 +106,7 @@ The age-heatmap schemes (Dance, Neon, and any you invent) are defined in a notec
    The five colors are for cells aged **newborn, +1, +2–3, +4–6, and +7+ generations** (the last is the steady color of long-lived cells). Each color is an `<r,g,b>` vector (0.0–1.0). The optional `| glow` sets prim glow (defaults to 0.2). Lines starting with `#` are ignored.
 3. Save the notecard. The board re-reads it automatically on any inventory change, so your edits apply right away.
 
-The repo file [`GoL Palettes.txt`](GoL%20Palettes.txt) is a ready-to-paste template containing the two defaults. **Classic** (solid green) is always available from the menu and isn't listed in the notecard. If no `GoL Palettes` notecard is present, the board falls back to the built-in Dance and Neon schemes.
+The repo file [`GoL Palettes.txt`](GoL%20Palettes.txt) is a ready-to-paste template containing the two defaults. **Classic** (solid green) and **Rainbow** (the scrolling diagonal rainbow) are built-in, always available from the menu, and not listed in the notecard. If no `GoL Palettes` notecard is present, the board falls back to the built-in Dance and Neon age-heatmap schemes.
 
 ## Resizing the board in-world
 

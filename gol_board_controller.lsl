@@ -28,6 +28,10 @@
 // (5 colors newborn->oldest, optional trailing "| glow"). The notecard is
 // read at load and re-read on CHANGED_INVENTORY. With no notecard, two
 // built-in palettes (Dance, Neon) are used.
+//   Rainbow - a built-in scheme (always last in the cycle) that ignores age:
+//             live cells take a diagonal rainbow band (red->violet) that scrolls
+//             on its own timer, independent of Speed (it flows even while
+//             paused). Dead cells are dark as usual.
 //
 // A faint checkerboard (GRID_SHADE) dims odd cells slightly in every scheme so
 // adjacent same-color cells stay distinct; set GRID_SHADE = 1.0 to disable.
@@ -46,7 +50,7 @@
 // CHANNEL MAP (inlined literals):
 //   -77001       assembly: tile HELLO/INPLACE, root CFG
 //   gDialogChan  menus and textboxes, derived from prim key
-// Version: 0.0.9
+// Version: 0.0.10
 
 // -- Configuration ------------------------------------------
 integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
@@ -56,6 +60,10 @@ float   CELL = 2.0;    // BUILD-TIME tile size; must match the GoL Tile prim. Af
 integer MAXAGE = 8;    // cap on tracked cell age (fits one hex nibble; 8+ = oldest color)
 string  PALETTE_NC = "GoL Palettes";   // optional notecard of age-heatmap color schemes
 float   GRID_SHADE = 0.78;   // odd cells dimmed by this so neighbors stay distinct (1.0 = off)
+float   ANIM_DT = 0.2;       // base timer tick when something needs continuous motion
+float   RAINBOW_DT = 0.35;   // Rainbow scheme: seconds between diagonal scroll steps
+float   RAINBOW_GLOW = 0.2;  // glow of live cells in the Rainbow scheme
+float   RAINBOW_HUE = 0.8;   // hue span across the diagonal: red(0) -> violet(0.8)
 
 // -- Runtime state ------------------------------------------
 integer gBuilt = FALSE;
@@ -69,8 +77,10 @@ integer gTouchedCell = -1;
 integer gAwait = 0;        // 1 = awaiting speed textbox, 2 = awaiting load textbox
 key     gAwaitKey = NULL_KEY;
 integer gPublic = FALSE;   // TRUE = visitors get the full menu too
-integer gTheme = 0;        // color scheme: 0 = Classic (green); 1..N = age-heatmap palettes
+integer gTheme = 0;        // color scheme: 0 = Classic; 1..N = age palettes; N+1 = Rainbow
 string  gAgeStr = "";      // per-cell age (generations survived) as hex nibbles, len COLS*COLS
+integer gRainbowOffset = 0; // Rainbow scheme: current diagonal scroll position
+float   gLastScroll = 0.0;  // llGetTime() of the last Rainbow scroll step
 
 // Age-heatmap palettes (gTheme 1..N), loaded from the PALETTE_NC notecard or
 // from built-in defaults. Parallel lists: each theme is a name, a glow, and 5
@@ -208,9 +218,15 @@ float aliveGlow() {
     return llList2Float(gPalGlow, gTheme - 1);
 }
 
-// Total selectable schemes: Classic plus every loaded palette.
+// Selectable schemes: Classic (0), the loaded palettes (1..N), and Rainbow (N+1).
 integer themeCount() {
+    return 2 + llGetListLength(gPalNames);
+}
+integer rainbowIndex() {
     return 1 + llGetListLength(gPalNames);
+}
+integer isRainbow() {
+    return gTheme == rainbowIndex();
 }
 
 // Built-in palettes, used when no GoL Palettes notecard is present.
@@ -332,12 +348,72 @@ renderDance(list oldRows, string oldAges, list newRows, string newAges) {
     if (count) llSetLinkPrimitiveParamsFast(0, params);
 }
 
+// HSV with full saturation/value -> RGB, for hue h in [0,1).
+vector hsv(float h) {
+    float f = h * 6.0;
+    integer i = (integer)f;
+    f -= (float)i;
+    i = i % 6;
+    float q = 1.0 - f;
+    if (i == 0) return <1.0, f, 0.0>;
+    if (i == 1) return <q, 1.0, 0.0>;
+    if (i == 2) return <0.0, 1.0, f>;
+    if (i == 3) return <0.0, q, 1.0>;
+    if (i == 4) return <f, 0.0, 1.0>;
+    return <1.0, 0.0, q>;
+}
+
+// Color of a live cell in the Rainbow scheme: a diagonal hue band (red at one
+// corner -> violet at the opposite) shifted by the scroll offset.
+vector rainbowColor(integer x, integer y, integer offset) {
+    integer D = 2 * COLS - 1;                          // number of diagonal bands
+    integer m = (((x + y - offset) % D) + D) % D;      // band index, wrapped
+    return hsv((float)m / (float)(D - 1) * RAINBOW_HUE);
+}
+
+// Rainbow render: live cells take their diagonal band color, dead cells go dark.
+// Every live cell is repainted (its band shifts each scroll step); cells that
+// stay dead are skipped.
+renderRainbow(list oldRows, list newRows, integer offset) {
+    list params = [];
+    integer count = 0;
+    integer x;
+    integer y;
+    for (y = 0; y < COLS; y++) {
+        integer o = llList2Integer(oldRows, y);
+        integer w = llList2Integer(newRows, y);
+        for (x = 0; x < COLS; x++) {
+            if (((w >> x) & 1) || ((o >> x) & 1)) {    // live now, or just died
+                vector col;
+                float glow;
+                if ((w >> x) & 1) {
+                    col = rainbowColor(x, y, offset);
+                    glow = RAINBOW_GLOW;
+                } else {
+                    col = <0.08, 0.08, 0.10>;
+                    glow = 0.0;
+                }
+                params += [PRIM_LINK_TARGET, llList2Integer(gLinkMap, y * COLS + x),
+                    PRIM_COLOR, ALL_SIDES, gridShade(col, x, y), 1.0,
+                    PRIM_GLOW, ALL_SIDES, glow];
+                if (++count >= 28) {
+                    llSetLinkPrimitiveParamsFast(0, params);
+                    params = [];
+                    count = 0;
+                }
+            }
+        }
+    }
+    if (count) llSetLinkPrimitiveParamsFast(0, params);
+}
+
 // Apply a new board state: update ages, render the change under the current
-// color theme, and store the result. All board mutators go through here.
+// color scheme, and store the result. All board mutators go through here.
 commitRows(list newRows, integer isGen) {
     string newAges = updateAges(newRows, isGen);
-    if (gTheme) renderDance(gRows, gAgeStr, newRows, newAges);
-    else        renderDiff(gRows, newRows);
+    if (gTheme == 0)      renderDiff(gRows, newRows);
+    else if (isRainbow()) renderRainbow(gRows, newRows, gRainbowOffset);
+    else                  renderDance(gRows, gAgeStr, newRows, newAges);
     gRows = newRows;
     gAgeStr = newAges;
 }
@@ -358,12 +434,15 @@ renderAll() {
             if (!((w >> x) & 1)) {
                 col = <0.08, 0.08, 0.10>;
                 glow = 0.0;
-            } else if (gTheme) {
-                col = bucketColor(ageBucket(ageOf(cell)));
-                glow = aliveGlow();
-            } else {
+            } else if (gTheme == 0) {
                 col = <0.1, 1.0, 0.3>;
                 glow = 0.15;
+            } else if (isRainbow()) {
+                col = rainbowColor(x, y, gRainbowOffset);
+                glow = RAINBOW_GLOW;
+            } else {
+                col = bucketColor(ageBucket(ageOf(cell)));
+                glow = aliveGlow();
             }
             params += [PRIM_LINK_TARGET, llList2Integer(gLinkMap, cell),
                 PRIM_COLOR, ALL_SIDES, gridShade(col, x, y), 1.0,
@@ -493,13 +572,14 @@ applyTimer() {
         llSetTimerEvent(0.0);
         return;
     }
-    if (gMode == 2) {
-        gLastGen = llGetTime();            // restart the generation clock
-        llSetTimerEvent(0.2);              // DRAW: fast paint tick; generations gated by Speed
+    if (gMode == 2 || isRainbow()) {       // DRAW painting and/or Rainbow scroll need
+        gLastGen = llGetTime();            // a continuous fast tick; each feature is
+        gLastScroll = llGetTime();         // gated by its own accumulator in timer()
+        llSetTimerEvent(ANIM_DT);
         return;
     }
     if (gGPM <= 0.0) {
-        llSetTimerEvent(0.0);              // paused (PAINT/LIFE)
+        llSetTimerEvent(0.0);              // paused, nothing animating
         return;
     }
     float t = 60.0 / gGPM;
@@ -584,7 +664,8 @@ showMenu(key av) {
     string pub = "OFF";
     if (gPublic) pub = "ON";
     string colors = "Classic";
-    if (gTheme >= 1) colors = llList2String(gPalNames, gTheme - 1);
+    if (isRainbow()) colors = "Rainbow";
+    else if (gTheme >= 1) colors = llList2String(gPalNames, gTheme - 1);
     string txt = "Game of Life\nMode: " + mode
         + "\nColors: " + colors
         + "\nSpeed: " + (string)gGPM + " gen/min (0 = paused)"
@@ -633,7 +714,10 @@ default {
             gTmpColors = [];
             gTmpGlow = [];
             if (gTheme >= themeCount()) gTheme = 0;   // selected palette may be gone
-            if (gBuilt) renderAll();
+            if (gBuilt) {
+                applyTimer();   // palette count shifted, so Rainbow's index moved
+                renderAll();
+            }
             return;
         }
         parsePaletteLine(data);
@@ -721,8 +805,10 @@ default {
             else llRegionSayTo(id, 0, "PAINT mode. Avatars keep their cell alive. Generations run when Speed > 0.");
         } else if (msg == "Colors") {
             gTheme = (gTheme + 1) % themeCount();
+            applyTimer();   // Rainbow needs the animation tick; leaving it may stop it
             renderAll();
             if (gTheme == 0) llRegionSayTo(id, 0, "Classic colors ON (solid green).");
+            else if (isRainbow()) llRegionSayTo(id, 0, "Rainbow colors ON: live cells follow a diagonal rainbow that scrolls on its own, even while paused.");
             else llRegionSayTo(id, 0, "Colors: " + llList2String(gPalNames, gTheme - 1) + " ON (age heatmap: cells tinted by generations survived).");
         } else if (msg == "Speed...") {
             gAwait = 1;
@@ -752,18 +838,27 @@ default {
 
     timer() {
         if (!gBuilt) return;
-        if (gMode == 2) {
-            paintTick();                   // continuous walk-painting every tick
-            if (gGPM > 0.0) {              // and step generations at the Speed rate
-                float interval = 60.0 / gGPM;
-                if (interval < 0.25) interval = 0.25;
-                if (llGetTime() - gLastGen >= interval) {
-                    gLastGen = llGetTime();
-                    stepGeneration();
-                }
+        if (gMode != 2 && !isRainbow()) {
+            stepGeneration();              // simple: one generation per timer tick
+            return;
+        }
+        // Animated tick: each feature gated by its own accumulator.
+        float now = llGetTime();
+        if (gMode == 2) paintTick();       // DRAW: continuous walk-painting every tick
+        if (gGPM > 0.0) {                  // step generations at the Speed rate
+            float interval = 60.0 / gGPM;
+            if (interval < 0.25) interval = 0.25;
+            if (now - gLastGen >= interval) {
+                gLastGen = now;
+                stepGeneration();
             }
-        } else {
-            stepGeneration();
+        }
+        if (isRainbow()) {                 // scroll the diagonal rainbow on its own cadence
+            if (now - gLastScroll >= RAINBOW_DT) {
+                gLastScroll = now;
+                gRainbowOffset = (gRainbowOffset + 1) % (2 * COLS - 1);
+                renderRainbow(gRows, gRows, gRainbowOffset);
+            }
         }
     }
 }
