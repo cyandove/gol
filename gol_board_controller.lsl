@@ -1,0 +1,446 @@
+// -- GoL Board Controller -----------------------------------
+// Conway-style Game of Life board for Second Life.
+//
+// PAINT mode: avatars standing on tiles set them alive; touching a
+//             tile toggles it (non-owners toggle directly by touch).
+// LIFE mode:  avatars count as live neighbors. Each cell counts its
+//             8 board neighbors plus binary avatar presence in the
+//             3x3 column above it (incl. directly overhead), then
+//             applies B3/S23 to the combined count.
+//
+// Self-assembly: put this script in a single tile prim along with a
+// copy of that same tile (object named "GoL Tile") containing the
+// gol_tile_positioner script. Touch -> Build. The root rezzes all
+// other tiles, they teleport into place with llSetRegionPos, and the
+// root links them (about 1 second per tile, one-time cost).
+//
+// CHANNEL MAP (inlined literals):
+//   -77001       assembly: tile HELLO/INPLACE, root CFG
+//   gDialogChan  menus and textboxes, derived from prim key
+// Version: 1.0
+
+// -- Configuration ------------------------------------------
+integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
+float   CELL = 2.0;    // tile size in meters; must match the GoL Tile prim
+
+// -- Runtime state ------------------------------------------
+integer gBuilt = FALSE;
+integer gMode  = 0;        // 0 = PAINT, 1 = LIFE
+float   gGPM   = 30.0;     // generations per minute, 0 = paused
+list    gRows;             // live-cell bitfield, one integer per row
+list    gLinkMap;          // cell index (y*COLS+x) -> link number
+integer gDialogChan;
+integer gTouchedCell = -1;
+integer gAwait = 0;        // 1 = awaiting speed textbox, 2 = awaiting load textbox
+key     gAwaitKey = NULL_KEY;
+integer gPublic = FALSE;   // TRUE = visitors get the full menu too
+
+// -- Assembly state -----------------------------------------
+integer gAssembling = FALSE;
+integer gAsmListen;
+integer gPlaced = 0;
+list    gSeen;             // 8-int bitfield of which tile indices reported in
+list    gTileKeys;         // keys of placed tiles
+
+// -- Helpers ------------------------------------------------
+integer cellAt(list rows, integer x, integer y) {
+    if (x < 0 || y < 0 || x >= COLS || y >= COLS) return 0;
+    return (llList2Integer(rows, y) >> x) & 1;
+}
+
+integer countArea(list rows, integer x, integer y, integer includeCenter) {
+    integer n = 0;
+    integer dx;
+    integer dy;
+    for (dy = -1; dy <= 1; dy++) {
+        for (dx = -1; dx <= 1; dx++) {
+            if (dx || dy || includeCenter) n += cellAt(rows, x + dx, y + dy);
+        }
+    }
+    return n;
+}
+
+// Binary avatar occupancy per cell, as a rows bitfield.
+list avatarRows() {
+    list rows = [];
+    integer i;
+    for (i = 0; i < COLS; i++) rows += [0];
+    vector rootPos = llGetPos();
+    rotation rootRot = llGetRot();
+    list avs = llGetAgentList(AGENT_LIST_REGION, []);
+    integer n = llGetListLength(avs);
+    for (i = 0; i < n; i++) {
+        list det = llGetObjectDetails(llList2Key(avs, i), [OBJECT_POS]);
+        vector local = (llList2Vector(det, 0) - rootPos) / rootRot;
+        if (local.z > 0.2 && local.z < 3.0) {   // standing-height band only
+            integer gx = llRound(local.x / CELL);
+            integer gy = llRound(local.y / CELL);
+            if (gx >= 0 && gy >= 0 && gx < COLS && gy < COLS) {
+                integer row = llList2Integer(rows, gy) | (1 << gx);
+                rows = llListReplaceList(rows, [row], gy, gy);
+            }
+        }
+    }
+    return rows;
+}
+
+// Update only the cells that changed, in chunked fast calls.
+renderDiff(list oldRows, list newRows) {
+    list params = [];
+    integer count = 0;
+    integer x;
+    integer y;
+    for (y = 0; y < COLS; y++) {
+        integer o = llList2Integer(oldRows, y);
+        integer w = llList2Integer(newRows, y);
+        integer diff = o ^ w;
+        if (diff) {
+            for (x = 0; x < COLS; x++) {
+                if ((diff >> x) & 1) {
+                    integer link = llList2Integer(gLinkMap, y * COLS + x);
+                    if ((w >> x) & 1) {
+                        params += [PRIM_LINK_TARGET, link,
+                            PRIM_COLOR, ALL_SIDES, <0.1, 1.0, 0.3>, 1.0,
+                            PRIM_GLOW, ALL_SIDES, 0.15];
+                    } else {
+                        params += [PRIM_LINK_TARGET, link,
+                            PRIM_COLOR, ALL_SIDES, <0.08, 0.08, 0.10>, 1.0,
+                            PRIM_GLOW, ALL_SIDES, 0.0];
+                    }
+                    if (++count >= 28) {
+                        llSetLinkPrimitiveParamsFast(0, params);
+                        params = [];
+                        count = 0;
+                    }
+                }
+            }
+        }
+    }
+    if (count) llSetLinkPrimitiveParamsFast(0, params);
+}
+
+// Force every cell to repaint to match gRows.
+renderAll() {
+    integer mask = (1 << COLS) - 1;
+    list inv = [];
+    integer y;
+    for (y = 0; y < COLS; y++) inv += [llList2Integer(gRows, y) ^ mask];
+    renderDiff(inv, gRows);
+}
+
+stepGeneration() {
+    list aRows = avatarRows();
+    list newRows = [];
+    integer x;
+    integer y;
+    for (y = 0; y < COLS; y++) {
+        integer rowval = 0;
+        for (x = 0; x < COLS; x++) {
+            integer n = countArea(gRows, x, y, FALSE) + countArea(aRows, x, y, TRUE);
+            if (cellAt(gRows, x, y)) {
+                if (n == 2 || n == 3) rowval = rowval | (1 << x);
+            } else {
+                if (n == 3) rowval = rowval | (1 << x);
+            }
+        }
+        newRows += [rowval];
+    }
+    renderDiff(gRows, newRows);
+    gRows = newRows;
+}
+
+// PAINT mode tick: any cell with an avatar above becomes (and stays) alive.
+paintTick() {
+    list aRows = avatarRows();
+    list newRows = [];
+    integer dirty = FALSE;
+    integer y;
+    for (y = 0; y < COLS; y++) {
+        integer old = llList2Integer(gRows, y);
+        integer w = old | llList2Integer(aRows, y);
+        newRows += [w];
+        if (w != old) dirty = TRUE;
+    }
+    if (dirty) {
+        renderDiff(gRows, newRows);
+        gRows = newRows;
+    }
+}
+
+toggleCell(integer cell) {
+    integer y = cell / COLS;
+    integer x = cell % COLS;
+    integer row = llList2Integer(gRows, y) ^ (1 << x);
+    list newRows = llListReplaceList(gRows, [row], y, y);
+    renderDiff(gRows, newRows);
+    gRows = newRows;
+}
+
+clearBoard() {
+    list newRows = [];
+    integer y;
+    for (y = 0; y < COLS; y++) newRows += [0];
+    renderDiff(gRows, newRows);
+    gRows = newRows;
+}
+
+string hex4(integer v) {
+    string H = "0123456789ABCDEF";
+    string out = "";
+    integer i;
+    for (i = 12; i >= 0; i -= 4) {
+        integer d = (v >> i) & 15;
+        out += llGetSubString(H, d, d);
+    }
+    return out;
+}
+
+string saveBoard() {
+    string out = "GOL1:";
+    integer y;
+    for (y = 0; y < COLS; y++) out += hex4(llList2Integer(gRows, y));
+    return out;
+}
+
+loadBoard(string s, key who) {
+    s = llStringTrim(s, STRING_TRIM);
+    if (llGetSubString(s, 0, 4) != "GOL1:") {
+        llRegionSayTo(who, 0, "Bad format. Expected a string starting with GOL1:");
+        return;
+    }
+    string body = llGetSubString(s, 5, -1);
+    if (llStringLength(body) != COLS * 4) {
+        llRegionSayTo(who, 0, "Wrong length for a " + (string)COLS + "x" + (string)COLS + " board.");
+        return;
+    }
+    list newRows = [];
+    integer y;
+    for (y = 0; y < COLS; y++) {
+        newRows += [(integer)("0x" + llGetSubString(body, y * 4, y * 4 + 3))];
+    }
+    renderDiff(gRows, newRows);
+    gRows = newRows;
+    llRegionSayTo(who, 0, "Board loaded.");
+}
+
+applyTimer() {
+    if (!gBuilt) {
+        llSetTimerEvent(0.0);
+        return;
+    }
+    if (gMode == 0) {
+        llSetTimerEvent(1.0);              // walk-paint detection
+    } else if (gGPM <= 0.0) {
+        llSetTimerEvent(0.0);              // paused
+    } else {
+        float t = 60.0 / gGPM;
+        if (t < 0.5) t = 0.5;              // cap at 120 gen/min for sanity
+        llSetTimerEvent(t);
+    }
+}
+
+initBoard() {
+    gRows = [];
+    integer y;
+    for (y = 0; y < COLS; y++) gRows += [0];
+    gBuilt = TRUE;
+    gMode = 0;
+    renderAll();
+    applyTimer();
+    llOwnerSay("Board ready. PAINT mode: walk on tiles or touch them to set cells. Owner-touch any tile for the menu.");
+}
+
+buildLinkMap() {
+    gLinkMap = [];
+    integer total = COLS * COLS;
+    integer i;
+    for (i = 0; i < total; i++) gLinkMap += [1];   // default to root (cell 0)
+    integer prims = llGetNumberOfPrims();
+    integer link;
+    for (link = 2; link <= prims; link++) {
+        vector local = llList2Vector(llGetLinkPrimitiveParams(link, [PRIM_POS_LOCAL]), 0);
+        integer gx = llRound(local.x / CELL);
+        integer gy = llRound(local.y / CELL);
+        if (gx >= 0 && gy >= 0 && gx < COLS && gy < COLS) {
+            integer idx = gy * COLS + gx;
+            gLinkMap = llListReplaceList(gLinkMap, [link], idx, idx);
+        }
+    }
+}
+
+startBuild() {
+    if (llGetInventoryType("GoL Tile") != INVENTORY_OBJECT) {
+        llOwnerSay("Missing object 'GoL Tile' in my inventory. Add a copy of this tile (with the positioner script inside) named exactly: GoL Tile");
+        return;
+    }
+    gAssembling = TRUE;
+    gPlaced = 0;
+    gTileKeys = [];
+    gSeen = [0, 0, 0, 0, 0, 0, 0, 0];
+    gAsmListen = llListen(-77001, "", NULL_KEY, "");
+    integer total = COLS * COLS;
+    llOwnerSay("Rezzing " + (string)(total - 1) + " tiles...");
+    integer i;
+    for (i = 1; i < total; i++) {
+        // rez above the root in a loose stack; tiles teleport themselves into place
+        vector p = llGetPos() + <0.0, 0.0, 2.0 + (float)(i % 20) * 0.15>;
+        llRezObject("GoL Tile", p, ZERO_VECTOR, llGetRot(), i);
+    }
+    llOwnerSay("Tiles rezzed. Waiting for them to take position...");
+}
+
+linkAll() {
+    llOwnerSay("Linking tiles. SL forces ~1 second per link, so this takes a few minutes. One-time cost.");
+    integer n = llGetListLength(gTileKeys);
+    integer i;
+    for (i = 0; i < n; i++) {
+        llCreateLink(llList2Key(gTileKeys, i), TRUE);
+        if ((i + 1) % 25 == 0) llOwnerSay("Linked " + (string)(i + 1) + " / " + (string)n);
+    }
+    gTileKeys = [];
+    llListenRemove(gAsmListen);
+    gAssembling = FALSE;
+    buildLinkMap();
+    initBoard();
+}
+
+showMenu(key av) {
+    string mode = "PAINT";
+    if (gMode) mode = "LIFE";
+    string pub = "OFF";
+    if (gPublic) pub = "ON";
+    string txt = "Game of Life\nMode: " + mode
+        + "\nSpeed: " + (string)gGPM + " gen/min (0 = paused)"
+        + "\nTouched cell: " + (string)gTouchedCell
+        + "\nPublic menu: " + pub;
+    list buttons = ["Toggle Cell", "Mode", "Step", "Speed...", "Reset", "Save", "Load"];
+    if (av == llGetOwner()) buttons += ["Public Menu"];
+    llDialog(av, txt, buttons, gDialogChan);
+}
+
+// -- States -------------------------------------------------
+default {
+    state_entry() {
+        gDialogChan = -1 - (integer)("0x" + llGetSubString((string)llGetKey(), 0, 6));
+        llListen(gDialogChan, "", NULL_KEY, "");
+        // Recovery: if we are already a fully linked board (e.g. after a
+        // script reset), rebuild the link map instead of asking to build.
+        if (llGetNumberOfPrims() == COLS * COLS) {
+            buildLinkMap();
+            initBoard();
+        } else {
+            llOwnerSay("Touch me to build the board.");
+        }
+    }
+
+    changed(integer change) {
+        if (change & CHANGED_OWNER) llResetScript();
+    }
+
+    touch_start(integer num) {
+        key av = llDetectedKey(0);
+        if (!gBuilt) {
+            if (av != llGetOwner()) return;
+            if (gAssembling) {
+                llOwnerSay("Assembly in progress (" + (string)gPlaced + " tiles placed).");
+                return;
+            }
+            llDialog(av, "Build the " + (string)COLS + "x" + (string)COLS + " board?", ["Build", "Cancel"], gDialogChan);
+            return;
+        }
+        integer link = llDetectedLinkNumber(0);
+        integer cell = llListFindList(gLinkMap, [link]);
+        if (cell == -1) return;
+        if (av != llGetOwner() && !gPublic) {
+            toggleCell(cell);   // visitors paint by touch when menu is private
+            return;
+        }
+        gTouchedCell = cell;
+        showMenu(av);
+    }
+
+    listen(integer ch, string name, key id, string msg) {
+        // -- assembly channel --
+        if (ch == -77001) {
+            list parts = llParseStringKeepNulls(msg, ["|"], []);
+            string cmd = llList2String(parts, 0);
+            integer idx = (integer)llList2String(parts, 1);
+            if (idx < 1 || idx >= COLS * COLS) return;
+            if (cmd == "HELLO") {
+                llRegionSayTo(id, -77001, "CFG|" + (string)llGetPos() + "|"
+                    + (string)llGetRot() + "|" + (string)CELL + "|" + (string)COLS);
+            } else if (cmd == "INPLACE") {
+                integer w = idx / 32;
+                integer b = idx % 32;
+                integer word = llList2Integer(gSeen, w);
+                if ((word >> b) & 1) return;   // duplicate report
+                gSeen = llListReplaceList(gSeen, [word | (1 << b)], w, w);
+                gTileKeys += [id];
+                gPlaced++;
+                if (gPlaced == COLS * COLS - 1) {
+                    llOwnerSay("All tiles in place. Requesting link permission...");
+                    llRequestPermissions(llGetOwner(), PERMISSION_CHANGE_LINKS);
+                }
+            }
+            return;
+        }
+
+        // -- dialog channel --
+        if (id != llGetOwner() && !gPublic) return;
+        if (gAwait == 1 && id == gAwaitKey) {
+            gAwait = 0;
+            gGPM = (float)msg;
+            if (gGPM < 0.0) gGPM = 0.0;
+            applyTimer();
+            if (gGPM <= 0.0) llRegionSayTo(id, 0, "Paused.");
+            else llRegionSayTo(id, 0, "Speed set to " + (string)gGPM + " generations per minute.");
+            return;
+        }
+        if (gAwait == 2 && id == gAwaitKey) {
+            gAwait = 0;
+            loadBoard(msg, id);
+            return;
+        }
+        if (msg == "Build") {
+            if (id == llGetOwner() && !gBuilt && !gAssembling) startBuild();
+        } else if (msg == "Toggle Cell") {
+            if (gTouchedCell != -1) toggleCell(gTouchedCell);
+        } else if (msg == "Step") {
+            if (gBuilt) stepGeneration();
+        } else if (msg == "Mode") {
+            gMode = !gMode;
+            applyTimer();
+            if (gMode) llRegionSayTo(id, 0, "LIFE mode. Avatars now count as neighbors.");
+            else llRegionSayTo(id, 0, "PAINT mode. Walk or touch to set cells.");
+        } else if (msg == "Speed...") {
+            gAwait = 1;
+            gAwaitKey = id;
+            llTextBox(id, "Generations per minute (0 = pause):", gDialogChan);
+        } else if (msg == "Reset") {
+            clearBoard();
+            llRegionSayTo(id, 0, "Board cleared.");
+        } else if (msg == "Save") {
+            llRegionSayTo(id, 0, "Board state (copy this line):\n" + saveBoard());
+        } else if (msg == "Load") {
+            gAwait = 2;
+            gAwaitKey = id;
+            llTextBox(id, "Paste a saved board string (GOL1:...):", gDialogChan);
+        } else if (msg == "Public Menu") {
+            if (id == llGetOwner()) {
+                gPublic = !gPublic;
+                if (gPublic) llOwnerSay("Public menu ON. Anyone can use the full menu.");
+                else llOwnerSay("Public menu OFF. Visitors toggle cells by touch only.");
+            }
+        }
+    }
+
+    run_time_permissions(integer perm) {
+        if (perm & PERMISSION_CHANGE_LINKS) linkAll();
+    }
+
+    timer() {
+        if (!gBuilt) return;
+        if (gMode == 0) paintTick();
+        else stepGeneration();
+    }
+}
