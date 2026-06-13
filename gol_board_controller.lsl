@@ -1,8 +1,11 @@
 // -- GoL Board Controller -----------------------------------
 // Conway-style Game of Life board for Second Life.
 //
-// PAINT mode: avatars standing on tiles set them alive; touching a
-//             tile toggles it (non-owners toggle directly by touch).
+// Generations run in BOTH modes whenever Speed > 0 (B3/S23). The modes
+// differ only in how avatars above the board affect cells:
+// PAINT mode: a cell with an avatar standing on it is forced alive each
+//             generation; touching a tile toggles it (non-owners toggle
+//             directly by touch).
 // LIFE mode:  avatars count as live neighbors. Each cell counts its
 //             8 board neighbors plus binary avatar presence in the
 //             3x3 column above it (incl. directly overhead), then
@@ -26,7 +29,7 @@ float   CELL = 2.0;    // tile size in meters; must match the GoL Tile prim
 // -- Runtime state ------------------------------------------
 integer gBuilt = FALSE;
 integer gMode  = 0;        // 0 = PAINT, 1 = LIFE
-float   gGPM   = 30.0;     // generations per minute, 0 = paused
+float   gGPM   = 0.0;      // generations per minute, 0 = paused
 list    gRows;             // live-cell bitfield, one integer per row
 list    gLinkMap;          // cell index (y*COLS+x) -> link number
 integer gDialogChan;
@@ -128,6 +131,11 @@ renderAll() {
     renderDiff(inv, gRows);
 }
 
+// Advance one Conway generation. Both modes run B3/S23; they differ only
+// in how avatars above the board factor in:
+//   LIFE  - avatars count as live neighbors (3x3 column, incl. overhead).
+//   PAINT - avatars are ignored by the rule, but any cell with an avatar
+//           standing on it is forced alive this generation.
 stepGeneration() {
     list aRows = avatarRows();
     list newRows = [];
@@ -136,35 +144,21 @@ stepGeneration() {
     for (y = 0; y < COLS; y++) {
         integer rowval = 0;
         for (x = 0; x < COLS; x++) {
-            integer n = countArea(gRows, x, y, FALSE) + countArea(aRows, x, y, TRUE);
+            integer n = countArea(gRows, x, y, FALSE);
+            if (gMode) n += countArea(aRows, x, y, TRUE);   // LIFE: avatars as neighbors
+            integer alive;
             if (cellAt(gRows, x, y)) {
-                if (n == 2 || n == 3) rowval = rowval | (1 << x);
+                alive = (n == 2 || n == 3);
             } else {
-                if (n == 3) rowval = rowval | (1 << x);
+                alive = (n == 3);
             }
+            if (!gMode && cellAt(aRows, x, y)) alive = TRUE; // PAINT: avatar keeps cell alive
+            if (alive) rowval = rowval | (1 << x);
         }
         newRows += [rowval];
     }
     renderDiff(gRows, newRows);
     gRows = newRows;
-}
-
-// PAINT mode tick: any cell with an avatar above becomes (and stays) alive.
-paintTick() {
-    list aRows = avatarRows();
-    list newRows = [];
-    integer dirty = FALSE;
-    integer y;
-    for (y = 0; y < COLS; y++) {
-        integer old = llList2Integer(gRows, y);
-        integer w = old | llList2Integer(aRows, y);
-        newRows += [w];
-        if (w != old) dirty = TRUE;
-    }
-    if (dirty) {
-        renderDiff(gRows, newRows);
-        gRows = newRows;
-    }
 }
 
 toggleCell(integer cell) {
@@ -228,15 +222,13 @@ applyTimer() {
         llSetTimerEvent(0.0);
         return;
     }
-    if (gMode == 0) {
-        llSetTimerEvent(1.0);              // walk-paint detection
-    } else if (gGPM <= 0.0) {
-        llSetTimerEvent(0.0);              // paused
-    } else {
-        float t = 60.0 / gGPM;
-        if (t < 0.5) t = 0.5;              // cap at 120 gen/min for sanity
-        llSetTimerEvent(t);
+    if (gGPM <= 0.0) {
+        llSetTimerEvent(0.0);              // paused (both modes)
+        return;
     }
+    float t = 60.0 / gGPM;
+    if (t < 0.5) t = 0.5;                  // cap at 120 gen/min for sanity
+    llSetTimerEvent(t);
 }
 
 initBoard() {
@@ -247,7 +239,7 @@ initBoard() {
     gMode = 0;
     renderAll();
     applyTimer();
-    llOwnerSay("Board ready. PAINT mode: walk on tiles or touch them to set cells. Owner-touch any tile for the menu.");
+    llOwnerSay("Board ready. PAINT mode: walk on tiles or touch them to set cells. Generations run when Speed > 0. Owner-touch any tile for the menu.");
 }
 
 buildLinkMap() {
@@ -410,8 +402,8 @@ default {
         } else if (msg == "Mode") {
             gMode = !gMode;
             applyTimer();
-            if (gMode) llRegionSayTo(id, 0, "LIFE mode. Avatars now count as neighbors.");
-            else llRegionSayTo(id, 0, "PAINT mode. Walk or touch to set cells.");
+            if (gMode) llRegionSayTo(id, 0, "LIFE mode. Avatars count as neighbors. Generations run when Speed > 0.");
+            else llRegionSayTo(id, 0, "PAINT mode. Avatars keep their cell alive. Generations run when Speed > 0.");
         } else if (msg == "Speed...") {
             gAwait = 1;
             gAwaitKey = id;
@@ -440,7 +432,6 @@ default {
 
     timer() {
         if (!gBuilt) return;
-        if (gMode == 0) paintTick();
-        else stepGeneration();
+        stepGeneration();
     }
 }
