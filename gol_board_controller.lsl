@@ -17,6 +17,14 @@
 //             Generations still run at the Speed rate; with Speed 0 it is a
 //             pure drawing canvas. Non-owner touch paints a cell alive.
 //
+// COLOR SCHEMES (independent of mode, toggled from the menu):
+//   Classic - live cells solid green.
+//   Dance   - "dance floor" age heatmap: cells are tinted by how many
+//             generations they have survived (white newborn -> yellow ->
+//             orange -> magenta -> steady deep blue), so stable structures
+//             glow a constant color while churn sparkles. Ages are tracked
+//             per cell in gAgeStr and maintained in both schemes.
+//
 // Self-assembly: put this script in a single tile prim along with a
 // copy of that same tile (object named "GoL Tile") containing the
 // gol_tile_positioner script. Touch -> Build. The root rezzes all
@@ -38,6 +46,7 @@ integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 l
 float   CELL = 2.0;    // BUILD-TIME tile size; must match the GoL Tile prim. After
                        // assembly the board may be freely resized in-world: all
                        // runtime geometry reads the live llGetScale() instead.
+integer MAXAGE = 8;    // cap on tracked cell age (fits one hex nibble; 8+ = oldest color)
 
 // -- Runtime state ------------------------------------------
 integer gBuilt = FALSE;
@@ -51,6 +60,8 @@ integer gTouchedCell = -1;
 integer gAwait = 0;        // 1 = awaiting speed textbox, 2 = awaiting load textbox
 key     gAwaitKey = NULL_KEY;
 integer gPublic = FALSE;   // TRUE = visitors get the full menu too
+integer gTheme = 0;        // color scheme: 0 = Classic (green), 1 = Dance (age heatmap)
+string  gAgeStr = "";      // per-cell age (generations survived) as hex nibbles, len COLS*COLS
 
 // -- Assembly state -----------------------------------------
 integer gAssembling = FALSE;
@@ -141,13 +152,140 @@ renderDiff(list oldRows, list newRows) {
     if (count) llSetLinkPrimitiveParamsFast(0, params);
 }
 
-// Force every cell to repaint to match gRows.
-renderAll() {
-    integer mask = (1 << COLS) - 1;
-    list inv = [];
+// -- Dance theme (age heatmap) ------------------------------
+// Read the stored age (generations survived) of one cell.
+integer ageOf(integer cell) {
+    if (llStringLength(gAgeStr) != COLS * COLS) return 0;
+    return (integer)("0x" + llGetSubString(gAgeStr, cell, cell));
+}
+
+// Map an age to a color bucket so cells only repaint when their band changes.
+integer ageBucket(integer age) {
+    if (age <= 1) return 0;   // newborn  -> white
+    if (age == 2) return 1;   // +1 gen   -> yellow
+    if (age <= 4) return 2;   // +2-3 gen -> orange
+    if (age <= 7) return 3;   // +4-6 gen -> magenta
+    return 4;                 // +7 gens  -> deep blue (steady)
+}
+
+vector bucketColor(integer b) {
+    if (b == 0) return <1.0, 1.0, 1.0>;     // white
+    if (b == 1) return <1.0, 0.92, 0.15>;   // yellow
+    if (b == 2) return <1.0, 0.45, 0.05>;   // orange
+    if (b == 3) return <1.0, 0.10, 0.65>;   // magenta
+    return <0.10, 0.25, 1.0>;               // deep blue
+}
+
+// Recompute per-cell ages for a new board state. isGen TRUE = a generation
+// step (survivors age by one); FALSE = a direct edit (new cells start newborn,
+// survivors keep their age). Returns the new age string.
+string updateAges(list newRows, integer isGen) {
+    string H = "0123456789ABCDEF";
+    string out = "";
+    integer x;
     integer y;
-    for (y = 0; y < COLS; y++) inv += [llList2Integer(gRows, y) ^ mask];
-    renderDiff(inv, gRows);
+    for (y = 0; y < COLS; y++) {
+        integer oldRow = llList2Integer(gRows, y);
+        integer newRow = llList2Integer(newRows, y);
+        for (x = 0; x < COLS; x++) {
+            integer age = 0;
+            if ((newRow >> x) & 1) {
+                if (!((oldRow >> x) & 1)) age = 1;          // born this step
+                else if (isGen) {
+                    age = ageOf(y * COLS + x) + 1;          // survived a generation
+                    if (age > MAXAGE) age = MAXAGE;
+                } else {
+                    age = ageOf(y * COLS + x);              // direct edit keeps age
+                    if (age < 1) age = 1;
+                }
+            }
+            out += llGetSubString(H, age, age);
+        }
+    }
+    return out;
+}
+
+// Dance render: repaint only cells whose color bucket (or alive/dead) changed.
+renderDance(list oldRows, string oldAges, list newRows, string newAges) {
+    list params = [];
+    integer count = 0;
+    integer x;
+    integer y;
+    for (y = 0; y < COLS; y++) {
+        integer o = llList2Integer(oldRows, y);
+        integer w = llList2Integer(newRows, y);
+        for (x = 0; x < COLS; x++) {
+            integer cell = y * COLS + x;
+            integer oldB = -1;
+            if ((o >> x) & 1) oldB = ageBucket((integer)("0x" + llGetSubString(oldAges, cell, cell)));
+            integer newB = -1;
+            if ((w >> x) & 1) newB = ageBucket((integer)("0x" + llGetSubString(newAges, cell, cell)));
+            if (oldB != newB) {
+                integer link = llList2Integer(gLinkMap, cell);
+                if (newB == -1) {
+                    params += [PRIM_LINK_TARGET, link,
+                        PRIM_COLOR, ALL_SIDES, <0.08, 0.08, 0.10>, 1.0,
+                        PRIM_GLOW, ALL_SIDES, 0.0];
+                } else {
+                    params += [PRIM_LINK_TARGET, link,
+                        PRIM_COLOR, ALL_SIDES, bucketColor(newB), 1.0,
+                        PRIM_GLOW, ALL_SIDES, 0.2];
+                }
+                if (++count >= 28) {
+                    llSetLinkPrimitiveParamsFast(0, params);
+                    params = [];
+                    count = 0;
+                }
+            }
+        }
+    }
+    if (count) llSetLinkPrimitiveParamsFast(0, params);
+}
+
+// Apply a new board state: update ages, render the change under the current
+// color theme, and store the result. All board mutators go through here.
+commitRows(list newRows, integer isGen) {
+    string newAges = updateAges(newRows, isGen);
+    if (gTheme) renderDance(gRows, gAgeStr, newRows, newAges);
+    else        renderDiff(gRows, newRows);
+    gRows = newRows;
+    gAgeStr = newAges;
+}
+
+// Force every cell to repaint to match gRows under the current theme.
+// Used on init and when the color scheme is toggled.
+renderAll() {
+    list params = [];
+    integer count = 0;
+    integer x;
+    integer y;
+    for (y = 0; y < COLS; y++) {
+        integer w = llList2Integer(gRows, y);
+        for (x = 0; x < COLS; x++) {
+            integer cell = y * COLS + x;
+            vector col;
+            float glow;
+            if (!((w >> x) & 1)) {
+                col = <0.08, 0.08, 0.10>;
+                glow = 0.0;
+            } else if (gTheme) {
+                col = bucketColor(ageBucket(ageOf(cell)));
+                glow = 0.2;
+            } else {
+                col = <0.1, 1.0, 0.3>;
+                glow = 0.15;
+            }
+            params += [PRIM_LINK_TARGET, llList2Integer(gLinkMap, cell),
+                PRIM_COLOR, ALL_SIDES, col, 1.0,
+                PRIM_GLOW, ALL_SIDES, glow];
+            if (++count >= 28) {
+                llSetLinkPrimitiveParamsFast(0, params);
+                params = [];
+                count = 0;
+            }
+        }
+    }
+    if (count) llSetLinkPrimitiveParamsFast(0, params);
 }
 
 // Advance one Conway generation (B3/S23). Avatars factor in by mode:
@@ -176,8 +314,7 @@ stepGeneration() {
         }
         newRows += [rowval];
     }
-    renderDiff(gRows, newRows);
-    gRows = newRows;
+    commitRows(newRows, TRUE);
 }
 
 // DRAW mode paint pass: cells under avatars become alive. Runs every fast
@@ -194,10 +331,7 @@ paintTick() {
         newRows += [w];
         if (w != old) dirty = TRUE;
     }
-    if (dirty) {
-        renderDiff(gRows, newRows);
-        gRows = newRows;
-    }
+    if (dirty) commitRows(newRows, FALSE);   // painted cells start newborn
 }
 
 toggleCell(integer cell) {
@@ -205,8 +339,7 @@ toggleCell(integer cell) {
     integer x = cell % COLS;
     integer row = llList2Integer(gRows, y) ^ (1 << x);
     list newRows = llListReplaceList(gRows, [row], y, y);
-    renderDiff(gRows, newRows);
-    gRows = newRows;
+    commitRows(newRows, FALSE);
 }
 
 // Set a single cell alive (no toggle). Used by DRAW-mode touch.
@@ -217,16 +350,14 @@ setCellAlive(integer cell) {
     integer row = old | (1 << x);
     if (row == old) return;
     list newRows = llListReplaceList(gRows, [row], y, y);
-    renderDiff(gRows, newRows);
-    gRows = newRows;
+    commitRows(newRows, FALSE);
 }
 
 clearBoard() {
     list newRows = [];
     integer y;
     for (y = 0; y < COLS; y++) newRows += [0];
-    renderDiff(gRows, newRows);
-    gRows = newRows;
+    commitRows(newRows, FALSE);
 }
 
 string hex4(integer v) {
@@ -263,8 +394,7 @@ loadBoard(string s, key who) {
     for (y = 0; y < COLS; y++) {
         newRows += [(integer)("0x" + llGetSubString(body, y * 4, y * 4 + 3))];
     }
-    renderDiff(gRows, newRows);
-    gRows = newRows;
+    commitRows(newRows, FALSE);
     llRegionSayTo(who, 0, "Board loaded.");
 }
 
@@ -289,8 +419,12 @@ applyTimer() {
 
 initBoard() {
     gRows = [];
+    gAgeStr = "";
     integer y;
     for (y = 0; y < COLS; y++) gRows += [0];
+    integer cell;
+    integer total = COLS * COLS;
+    for (cell = 0; cell < total; cell++) gAgeStr += "0";   // all cells age 0 (dead)
     gBuilt = TRUE;
     gMode = 0;
     renderAll();
@@ -359,11 +493,14 @@ showMenu(key av) {
     else if (gMode == 2) mode = "DRAW";
     string pub = "OFF";
     if (gPublic) pub = "ON";
+    string colors = "Classic";
+    if (gTheme) colors = "Dance";
     string txt = "Game of Life\nMode: " + mode
+        + "\nColors: " + colors
         + "\nSpeed: " + (string)gGPM + " gen/min (0 = paused)"
         + "\nTouched cell: " + (string)gTouchedCell
         + "\nPublic menu: " + pub;
-    list buttons = ["Toggle Cell", "Mode", "Step", "Speed...", "Reset", "Save", "Load"];
+    list buttons = ["Toggle Cell", "Mode", "Colors", "Step", "Speed...", "Reset", "Save", "Load"];
     if (av == llGetOwner()) buttons += ["Public Menu"];
     llDialog(av, txt, buttons, gDialogChan);
 }
@@ -465,6 +602,11 @@ default {
             if (gMode == 1) llRegionSayTo(id, 0, "LIFE mode. Avatars count as neighbors. Generations run when Speed > 0.");
             else if (gMode == 2) llRegionSayTo(id, 0, "DRAW mode. Walk to paint continuously; generations also run when Speed > 0 (avatars keep their cell alive).");
             else llRegionSayTo(id, 0, "PAINT mode. Avatars keep their cell alive. Generations run when Speed > 0.");
+        } else if (msg == "Colors") {
+            gTheme = !gTheme;
+            renderAll();
+            if (gTheme) llRegionSayTo(id, 0, "Dance floor colors ON: cells are tinted by age (white = newborn, fading through yellow/orange/magenta to steady deep blue for survivors).");
+            else llRegionSayTo(id, 0, "Classic colors ON (solid green).");
         } else if (msg == "Speed...") {
             gAwait = 1;
             gAwaitKey = id;
