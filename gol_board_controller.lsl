@@ -46,7 +46,7 @@
 // CHANNEL MAP (inlined literals):
 //   -77001       assembly: tile HELLO/INPLACE, root CFG
 //   gDialogChan  menus and textboxes, derived from prim key
-// Version: 0.0.8
+// Version: 0.0.9
 
 // -- Configuration ------------------------------------------
 integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
@@ -503,7 +503,7 @@ applyTimer() {
         return;
     }
     float t = 60.0 / gGPM;
-    if (t < 0.5) t = 0.5;                  // cap at 120 gen/min for sanity
+    if (t < 0.25) t = 0.25;                // cap at 240 gen/min for sanity
     llSetTimerEvent(t);
 }
 
@@ -756,7 +756,7 @@ default {
             paintTick();                   // continuous walk-painting every tick
             if (gGPM > 0.0) {              // and step generations at the Speed rate
                 float interval = 60.0 / gGPM;
-                if (interval < 0.5) interval = 0.5;
+                if (interval < 0.25) interval = 0.25;
                 if (llGetTime() - gLastGen >= interval) {
                     gLastGen = llGetTime();
                     stepGeneration();

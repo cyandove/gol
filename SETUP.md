@@ -76,7 +76,7 @@ Touch any tile **as the owner** to open the menu:
 | **Mode** | Cycles **PAINT → LIFE → DRAW → PAINT**. |
 | **Colors** | Cycles the color scheme: **Classic** (solid green) → **Dance** (warm age heatmap: white → yellow → orange → magenta → deep blue) → **Neon** (neon age heatmap with brighter glow: cyan → magenta → lime → violet → orange). |
 | **Step** | Advances exactly one generation. |
-| **Speed…** | Opens a text box; enter generations per minute (**0 = paused**, max 120). |
+| **Speed…** | Opens a text box; enter generations per minute (**0 = paused**, max 240). |
 | **Reset** | Clears the whole board. |
 | **Save** | Prints a `GOL1:` state string to chat for you to copy. |
 | **Load** | Opens a text box; paste a `GOL1:` string to restore a board. |
