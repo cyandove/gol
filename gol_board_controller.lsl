@@ -23,6 +23,11 @@
 // other tiles, they teleport into place with llSetRegionPos, and the
 // root links them (about 1 second per tile, one-time cost).
 //
+// Resizing: once built, the whole linkset may be stretched larger or
+// smaller in-world. The prim count never changes; all runtime geometry
+// (avatar detection, cell<->link mapping) reads the live llGetScale(),
+// so cells stay aligned at any size.
+//
 // CHANNEL MAP (inlined literals):
 //   -77001       assembly: tile HELLO/INPLACE, root CFG
 //   gDialogChan  menus and textboxes, derived from prim key
@@ -30,7 +35,9 @@
 
 // -- Configuration ------------------------------------------
 integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
-float   CELL = 2.0;    // tile size in meters; must match the GoL Tile prim
+float   CELL = 2.0;    // BUILD-TIME tile size; must match the GoL Tile prim. After
+                       // assembly the board may be freely resized in-world: all
+                       // runtime geometry reads the live llGetScale() instead.
 
 // -- Runtime state ------------------------------------------
 integer gBuilt = FALSE;
@@ -70,21 +77,26 @@ integer countArea(list rows, integer x, integer y, integer includeCenter) {
     return n;
 }
 
-// Binary avatar occupancy per cell, as a rows bitfield.
+// Binary avatar occupancy per cell, as a rows bitfield. Geometry is derived
+// from the root prim's LIVE scale, so detection stays correct after the
+// owner resizes the linkset in-world (tile size = spacing = llGetScale()).
 list avatarRows() {
     list rows = [];
     integer i;
     for (i = 0; i < COLS; i++) rows += [0];
     vector rootPos = llGetPos();
     rotation rootRot = llGetRot();
+    vector scale = llGetScale();             // current tile size; tracks linkset resize
+    float top = scale.z * 0.5;               // local z of the tile's top surface
     list avs = llGetAgentList(AGENT_LIST_REGION, []);
     integer n = llGetListLength(avs);
     for (i = 0; i < n; i++) {
         list det = llGetObjectDetails(llList2Key(avs, i), [OBJECT_POS]);
         vector local = (llList2Vector(det, 0) - rootPos) / rootRot;
-        if (local.z > 0.2 && local.z < 3.0) {   // standing-height band only
-            integer gx = llRound(local.x / CELL);
-            integer gy = llRound(local.y / CELL);
+        // accept avatars standing on or just above the surface, scaled to thickness
+        if (local.z > top - 0.5 && local.z < top + 3.0) {
+            integer gx = llRound(local.x / scale.x);
+            integer gy = llRound(local.y / scale.y);
             if (gx >= 0 && gy >= 0 && gx < COLS && gy < COLS) {
                 integer row = llList2Integer(rows, gy) | (1 << gx);
                 rows = llListReplaceList(rows, [row], gy, gy);
@@ -291,12 +303,13 @@ buildLinkMap() {
     integer total = COLS * COLS;
     integer i;
     for (i = 0; i < total; i++) gLinkMap += [1];   // default to root (cell 0)
+    vector scale = llGetScale();                   // child offsets scale with the linkset
     integer prims = llGetNumberOfPrims();
     integer link;
     for (link = 2; link <= prims; link++) {
         vector local = llList2Vector(llGetLinkPrimitiveParams(link, [PRIM_POS_LOCAL]), 0);
-        integer gx = llRound(local.x / CELL);
-        integer gy = llRound(local.y / CELL);
+        integer gx = llRound(local.x / scale.x);
+        integer gy = llRound(local.y / scale.y);
         if (gx >= 0 && gy >= 0 && gx < COLS && gy < COLS) {
             integer idx = gy * COLS + gx;
             gLinkMap = llListReplaceList(gLinkMap, [link], idx, idx);

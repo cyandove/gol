@@ -2,7 +2,7 @@
 
 A self-assembling, interactive Conway's Game of Life board for **Second Life** and **OpenSimulator**, written in LSL. Drop two scripts into a single tile prim, touch it once, and it rezzes and links a full 15×15 board on its own. Avatars then drive the simulation by walking on the board or touching cells.
 
-![LSL](https://img.shields.io/badge/language-LSL-blue) ![version](https://img.shields.io/badge/version-0.0.3-green)
+![LSL](https://img.shields.io/badge/language-LSL-blue) ![version](https://img.shields.io/badge/version-0.0.4-green)
 
 ---
 
@@ -21,6 +21,7 @@ There are **three modes**, all of which run Conway generations (B3/S23) when the
 Other features:
 
 - **Self-assembly** — one touch rezzes all 224 child tiles; they teleport into place and link themselves into the board.
+- **Resizable in-world** — stretch the finished linkset to any size; cell detection follows the live scale, so the board keeps working at any footprint.
 - **In-world menu** — toggle a cell, switch mode, single-step, set speed, reset, and save/load board state.
 - **Save / Load** — export the board as a compact `GOL1:` string and paste it back later.
 - **Public mode** — optionally let visitors use the full menu; otherwise visitors just paint cells by touch.

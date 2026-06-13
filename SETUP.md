@@ -2,7 +2,7 @@
 
 This guide walks you through building the board in-world from the two scripts in this repo. It works the same in OpenSimulator. Budget about 10 minutes of setup plus a few minutes of automated linking.
 
-> **Default board:** 15 × 15 tiles (225 prims), each tile 2 m × 2 m, for a 30 m × 30 m board. You can change this later — see [Changing the board size](#changing-the-board-size).
+> **Default board:** 15 × 15 tiles (225 prims), each tile 2 m × 2 m, for a 30 m × 30 m board. You can change the tile count later — see [Changing the tile count](#changing-the-tile-count), or just stretch the finished board to any size (see [Resizing the board in-world](#resizing-the-board-in-world)).
 
 ---
 
@@ -93,7 +93,13 @@ Touch any tile **as the owner** to open the menu:
 
 ---
 
-## Changing the board size
+## Resizing the board in-world
+
+Once the board is built you can change its physical size like any other object: edit the linkset and drag the stretch handles (or set a size on the root). The number of tiles never changes — they just get larger or smaller. Avatar detection and cell mapping read the board's live scale, so walking on it keeps lining up with the right cells at any size. You can stretch non-uniformly (wider than tall) too.
+
+If you ever reset the script after resizing, it rebuilds its cell map from the current scale automatically — no need to return to the original size.
+
+## Changing the tile count
 
 Edit the top of `gol_board_controller.lsl` **before** building:
 
@@ -122,7 +128,10 @@ The positioner talks to the controller on channel `-77001`. Make sure nothing el
 Linking is slow by design (~1/sec) and can be interrupted by lag or by you editing the board. If it stalls, the simplest fix is to delete the partial board and the stray tiles, then start over with a fresh controller tile. Avoid touching anything mid-assembly.
 
 **Board looks scrambled or cells map to the wrong tiles.**
-This usually means tiles were moved after assembly or `CELL` doesn't match the prim size. Reset the controller script (or rebuild) so it regenerates the cell→link map from current positions.
+This usually means individual tiles were moved (edited) after assembly. Resizing the whole linkset is fine — that's handled automatically. If a tile was nudged out of its grid slot, reset the controller script (or rebuild) so it regenerates the cell→link map from current positions.
+
+**Walking paints the wrong cell after I resized the board.**
+Make sure you stretched the **whole linkset**, not an individual tile (the latter knocks one tile out of alignment). If detection still looks off right after a resize, reset the controller script so it rebuilds the cell map at the new scale.
 
 **I reset the script and it didn't ask to rebuild.**
 That's intended: if the object already has `COLS × COLS` prims, the controller assumes it's a finished board and just rebuilds its link map.
