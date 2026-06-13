@@ -94,6 +94,20 @@ Touch any tile **as the owner** to open the menu:
 
 ---
 
+## Customizing the color schemes
+
+The age-heatmap schemes (Dance, Neon, and any you invent) are defined in a notecard, so you can recolor the dance floor without touching the script:
+
+1. Create a notecard named exactly **`GoL Palettes`** and drop it into the board's Contents.
+2. Add one line per scheme:
+   ```
+   Name = <r,g,b> ; <r,g,b> ; <r,g,b> ; <r,g,b> ; <r,g,b> | glow
+   ```
+   The five colors are for cells aged **newborn, +1, +2–3, +4–6, and +7+ generations** (the last is the steady color of long-lived cells). Each color is an `<r,g,b>` vector (0.0–1.0). The optional `| glow` sets prim glow (defaults to 0.2). Lines starting with `#` are ignored.
+3. Save the notecard. The board re-reads it automatically on any inventory change, so your edits apply right away.
+
+The repo file [`GoL Palettes.txt`](GoL%20Palettes.txt) is a ready-to-paste template containing the two defaults. **Classic** (solid green) is always available from the menu and isn't listed in the notecard. If no `GoL Palettes` notecard is present, the board falls back to the built-in Dance and Neon schemes.
+
 ## Resizing the board in-world
 
 Once the board is built you can change its physical size like any other object: edit the linkset and drag the stretch handles (or set a size on the root). The number of tiles never changes — they just get larger or smaller. Avatar detection and cell mapping read the board's live scale, so walking on it keeps lining up with the right cells at any size. You can stretch non-uniformly (wider than tall) too.

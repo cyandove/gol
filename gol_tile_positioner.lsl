@@ -7,7 +7,7 @@
 //
 // CHANNEL MAP (inlined literals):
 //   -77001  assembly: HELLO/INPLACE out, CFG in
-// Version: 0.0.6
+// Version: 0.0.7
 
 integer gIdx = -1;
 integer gDone = FALSE;   // TRUE once positioned

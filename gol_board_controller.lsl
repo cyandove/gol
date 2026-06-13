@@ -18,15 +18,16 @@
 //             pure drawing canvas. Non-owner touch paints a cell alive.
 //
 // COLOR SCHEMES (independent of mode, cycled from the menu):
-//   Classic - live cells solid green.
-//   Dance   - age heatmap, warm: white newborn -> yellow -> orange ->
-//             magenta -> steady deep blue.
-//   Neon    - age heatmap, neon-sign palette with a brighter glow: cyan
-//             newborn -> magenta -> lime -> violet -> steady orange.
-// Dance and Neon share the same mechanic: cells are tinted by how many
-// generations they have survived, so stable structures glow a constant
-// color while churn sparkles. Ages are tracked per cell in gAgeStr and
-// maintained in every scheme.
+//   Classic - live cells solid green (built in).
+//   <palettes> - age heatmaps: cells are tinted by how many generations they
+//             have survived, so stable structures glow a constant color while
+//             churn sparkles. Ages are tracked per cell in gAgeStr.
+// The heatmap palettes are loaded from an optional notecard named in
+// PALETTE_NC ("GoL Palettes"), one theme per line:
+//   Name = <r,g,b> ; <r,g,b> ; <r,g,b> ; <r,g,b> ; <r,g,b> | glow
+// (5 colors newborn->oldest, optional trailing "| glow"). The notecard is
+// read at load and re-read on CHANGED_INVENTORY. With no notecard, two
+// built-in palettes (Dance, Neon) are used.
 //
 // Self-assembly: put this script in a single tile prim along with a
 // copy of that same tile (object named "GoL Tile") containing the
@@ -42,7 +43,7 @@
 // CHANNEL MAP (inlined literals):
 //   -77001       assembly: tile HELLO/INPLACE, root CFG
 //   gDialogChan  menus and textboxes, derived from prim key
-// Version: 0.0.6
+// Version: 0.0.7
 
 // -- Configuration ------------------------------------------
 integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
@@ -50,6 +51,7 @@ float   CELL = 2.0;    // BUILD-TIME tile size; must match the GoL Tile prim. Af
                        // assembly the board may be freely resized in-world: all
                        // runtime geometry reads the live llGetScale() instead.
 integer MAXAGE = 8;    // cap on tracked cell age (fits one hex nibble; 8+ = oldest color)
+string  PALETTE_NC = "GoL Palettes";   // optional notecard of age-heatmap color schemes
 
 // -- Runtime state ------------------------------------------
 integer gBuilt = FALSE;
@@ -63,8 +65,21 @@ integer gTouchedCell = -1;
 integer gAwait = 0;        // 1 = awaiting speed textbox, 2 = awaiting load textbox
 key     gAwaitKey = NULL_KEY;
 integer gPublic = FALSE;   // TRUE = visitors get the full menu too
-integer gTheme = 0;        // color scheme: 0 = Classic (green), 1 = Dance, 2 = Neon (age heatmaps)
+integer gTheme = 0;        // color scheme: 0 = Classic (green); 1..N = age-heatmap palettes
 string  gAgeStr = "";      // per-cell age (generations survived) as hex nibbles, len COLS*COLS
+
+// Age-heatmap palettes (gTheme 1..N), loaded from the PALETTE_NC notecard or
+// from built-in defaults. Parallel lists: each theme is a name, a glow, and 5
+// colors (newborn -> oldest) flattened into gPalColors at offset (theme-1)*5.
+list    gPalNames;         // theme names, in cycle order
+list    gPalColors;        // 5 vectors per theme, flattened
+list    gPalGlow;          // one glow float per theme
+// Notecard read state (async via dataserver):
+key     gNcQuery = NULL_KEY;
+integer gNcLine = 0;
+list    gTmpNames;         // accumulators during a read, swapped in at EOF
+list    gTmpColors;
+list    gTmpGlow;
 
 // -- Assembly state -----------------------------------------
 integer gAssembling = FALSE;
@@ -171,28 +186,72 @@ integer ageBucket(integer age) {
     return 4;                 // +7 gens  -> deep blue (steady)
 }
 
-// Palette for the current age-based scheme (gTheme 1 = Dance, 2 = Neon).
+// Color for age-bucket b under the current age-heatmap palette (gTheme >= 1).
 vector bucketColor(integer b) {
-    if (gTheme == 2) {
-        // Neon Lights
-        if (b == 0) return <0.0, 1.0, 1.0>;     // electric cyan (newborn)
-        if (b == 1) return <1.0, 0.0, 0.85>;    // hot magenta
-        if (b == 2) return <0.55, 1.0, 0.0>;    // neon lime
-        if (b == 3) return <0.6, 0.0, 1.0>;     // electric violet
-        return <1.0, 0.35, 0.0>;                // vivid orange (steady)
-    }
-    // Dance (warm -> deep blue)
-    if (b == 0) return <1.0, 1.0, 1.0>;     // white
-    if (b == 1) return <1.0, 0.92, 0.15>;   // yellow
-    if (b == 2) return <1.0, 0.45, 0.05>;   // orange
-    if (b == 3) return <1.0, 0.10, 0.65>;   // magenta
-    return <0.10, 0.25, 1.0>;               // deep blue
+    return llList2Vector(gPalColors, (gTheme - 1) * 5 + b);
 }
 
-// Glow for a live cell under the current age-based scheme.
+// Glow for a live cell under the current age-heatmap palette.
 float aliveGlow() {
-    if (gTheme == 2) return 0.35;   // Neon: stronger glow
-    return 0.2;                     // Dance
+    return llList2Float(gPalGlow, gTheme - 1);
+}
+
+// Total selectable schemes: Classic plus every loaded palette.
+integer themeCount() {
+    return 1 + llGetListLength(gPalNames);
+}
+
+// Built-in palettes, used when no GoL Palettes notecard is present.
+useDefaultPalettes() {
+    gPalNames = ["Dance", "Neon"];
+    gPalColors = [
+        // Dance: white -> yellow -> orange -> magenta -> deep blue
+        <1.0,1.0,1.0>, <1.0,0.92,0.15>, <1.0,0.45,0.05>, <1.0,0.10,0.65>, <0.10,0.25,1.0>,
+        // Neon: cyan -> magenta -> lime -> violet -> orange
+        <0.0,1.0,1.0>, <1.0,0.0,0.85>, <0.55,1.0,0.0>, <0.6,0.0,1.0>, <1.0,0.35,0.0>
+    ];
+    gPalGlow = [0.2, 0.35];
+}
+
+// Parse one notecard line into a palette and append to the temp accumulators.
+// Format:  Name = <r,g,b> ; <r,g,b> ; <r,g,b> ; <r,g,b> ; <r,g,b> | glow
+parsePaletteLine(string line) {
+    line = llStringTrim(line, STRING_TRIM);
+    if (line == "" || llGetSubString(line, 0, 0) == "#") return;
+    integer eq = llSubStringIndex(line, "=");
+    if (eq == -1) return;
+    string name = llStringTrim(llGetSubString(line, 0, eq - 1), STRING_TRIM);
+    string rest = llStringTrim(llGetSubString(line, eq + 1, -1), STRING_TRIM);
+    if (name == "") return;
+    float glow = 0.2;
+    integer bar = llSubStringIndex(rest, "|");
+    if (bar != -1) {
+        glow = (float)llStringTrim(llGetSubString(rest, bar + 1, -1), STRING_TRIM);
+        rest = llStringTrim(llGetSubString(rest, 0, bar - 1), STRING_TRIM);
+    }
+    list cols = llParseString2List(rest, [";"], []);
+    if (llGetListLength(cols) < 5) return;   // need all 5 buckets
+    gTmpNames += [name];
+    integer i;
+    for (i = 0; i < 5; i++) gTmpColors += [(vector)llStringTrim(llList2String(cols, i), STRING_TRIM)];
+    gTmpGlow += [glow];
+}
+
+// Load palettes. With no notecard, use built-in defaults. With a notecard,
+// keep the current palettes live and kick off an async read that swaps in the
+// new set at EOF (so re-reads never leave the selected theme out of range).
+loadPalettes() {
+    if (llGetListLength(gPalNames) == 0) useDefaultPalettes();   // ensure a valid set exists
+    if (llGetInventoryType(PALETTE_NC) != INVENTORY_NOTECARD) {
+        useDefaultPalettes();
+        if (gTheme >= themeCount()) gTheme = 0;
+        return;
+    }
+    gTmpNames = [];
+    gTmpColors = [];
+    gTmpGlow = [];
+    gNcLine = 0;
+    gNcQuery = llGetNotecardLine(PALETTE_NC, gNcLine);
 }
 
 // Recompute per-cell ages for a new board state. isGen TRUE = a generation
@@ -513,8 +572,7 @@ showMenu(key av) {
     string pub = "OFF";
     if (gPublic) pub = "ON";
     string colors = "Classic";
-    if (gTheme == 1) colors = "Dance";
-    else if (gTheme == 2) colors = "Neon";
+    if (gTheme >= 1) colors = llList2String(gPalNames, gTheme - 1);
     string txt = "Game of Life\nMode: " + mode
         + "\nColors: " + colors
         + "\nSpeed: " + (string)gGPM + " gen/min (0 = paused)"
@@ -530,6 +588,7 @@ default {
     state_entry() {
         gDialogChan = -1 - (integer)("0x" + llGetSubString((string)llGetKey(), 0, 6));
         llListen(gDialogChan, "", NULL_KEY, "");
+        loadPalettes();   // built-in defaults now, GoL Palettes notecard if present
         // Recovery: if we are already a fully linked board (e.g. after a
         // script reset), rebuild the link map instead of asking to build.
         if (llGetNumberOfPrims() == COLS * COLS) {
@@ -542,6 +601,32 @@ default {
 
     changed(integer change) {
         if (change & CHANGED_OWNER) llResetScript();
+        else if (change & CHANGED_INVENTORY) loadPalettes();   // re-read GoL Palettes
+    }
+
+    dataserver(key query, string data) {
+        if (query != gNcQuery) return;
+        if (data == EOF) {
+            gNcQuery = NULL_KEY;
+            if (llGetListLength(gTmpNames) > 0) {
+                gPalNames = gTmpNames;
+                gPalColors = gTmpColors;
+                gPalGlow = gTmpGlow;
+                llOwnerSay("Loaded color schemes: Classic, " + llDumpList2String(gPalNames, ", "));
+            } else {
+                useDefaultPalettes();   // notecard had no valid palettes
+                llOwnerSay("GoL Palettes notecard had no valid palettes; using built-in Dance/Neon.");
+            }
+            gTmpNames = [];
+            gTmpColors = [];
+            gTmpGlow = [];
+            if (gTheme >= themeCount()) gTheme = 0;   // selected palette may be gone
+            if (gBuilt) renderAll();
+            return;
+        }
+        parsePaletteLine(data);
+        gNcLine++;
+        gNcQuery = llGetNotecardLine(PALETTE_NC, gNcLine);
     }
 
     touch_start(integer num) {
@@ -623,11 +708,10 @@ default {
             else if (gMode == 2) llRegionSayTo(id, 0, "DRAW mode. Walk to paint continuously; generations also run when Speed > 0 (avatars keep their cell alive).");
             else llRegionSayTo(id, 0, "PAINT mode. Avatars keep their cell alive. Generations run when Speed > 0.");
         } else if (msg == "Colors") {
-            gTheme = (gTheme + 1) % 3;
+            gTheme = (gTheme + 1) % themeCount();
             renderAll();
-            if (gTheme == 1) llRegionSayTo(id, 0, "Dance floor colors ON: cells tinted by age (white newborn, fading through yellow/orange/magenta to steady deep blue for survivors).");
-            else if (gTheme == 2) llRegionSayTo(id, 0, "Neon Lights colors ON: cells tinted by age (cyan newborn -> magenta -> lime -> violet -> steady orange) with a brighter glow.");
-            else llRegionSayTo(id, 0, "Classic colors ON (solid green).");
+            if (gTheme == 0) llRegionSayTo(id, 0, "Classic colors ON (solid green).");
+            else llRegionSayTo(id, 0, "Colors: " + llList2String(gPalNames, gTheme - 1) + " ON (age heatmap: cells tinted by generations survived).");
         } else if (msg == "Speed...") {
             gAwait = 1;
             gAwaitKey = id;

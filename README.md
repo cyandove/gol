@@ -2,7 +2,7 @@
 
 A self-assembling, interactive Conway's Game of Life board for **Second Life** and **OpenSimulator**, written in LSL. Drop two scripts into a single tile prim, touch it once, and it rezzes and links a full 15×15 board on its own. Avatars then drive the simulation by walking on the board or touching cells.
 
-![LSL](https://img.shields.io/badge/language-LSL-blue) ![version](https://img.shields.io/badge/version-0.0.6-green)
+![LSL](https://img.shields.io/badge/language-LSL-blue) ![version](https://img.shields.io/badge/version-0.0.7-green)
 
 ---
 
@@ -24,6 +24,8 @@ There are **three modes**, all of which run Conway generations (B3/S23) when the
 - **Dance** — a "dance floor" age heatmap: each live cell is tinted by how many generations it has survived — **white** (newborn) → **yellow** → **orange** → **magenta** → a steady **deep blue** for long-lived cells. Stable structures glow a constant color while churn sparkles through the warm hues.
 - **Neon** — the same age heatmap with a neon-sign palette and a brighter glow: **cyan** (newborn) → **magenta** → **lime** → **violet** → a steady **orange**.
 
+The heatmap palettes (Dance, Neon, and any you add) are **defined in a notecard**, not hardcoded. Drop a notecard named `GoL Palettes` into the board (see [`GoL Palettes.txt`](GoL%20Palettes.txt) for the format and defaults); the board reads it on load and re-reads it whenever its inventory changes, so edits apply live. With no notecard, the two built-in defaults are used. Classic is always available.
+
 Other features:
 
 - **Self-assembly** — one touch rezzes all 224 child tiles; they teleport into place and link themselves into the board.
@@ -41,6 +43,7 @@ Other features:
 |------|---------|---------|
 | [`gol_board_controller.lsl`](gol_board_controller.lsl) | The root tile prim | Runs the simulation, menu, assembly, and rendering. |
 | [`gol_tile_positioner.lsl`](gol_tile_positioner.lsl) | The `GoL Tile` object in the root's inventory | On rez, teleports a child tile to its grid slot, then self-deletes after linking. |
+| [`GoL Palettes.txt`](GoL%20Palettes.txt) | (template) | Example/default color-scheme notecard. Paste into an in-world notecard named `GoL Palettes`. |
 | [`SETUP.md`](SETUP.md) | — | Step-by-step in-world setup instructions. |
 | `VERSION` | — | Current version string. |
 
