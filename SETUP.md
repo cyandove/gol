@@ -74,7 +74,7 @@ Touch any tile **as the owner** to open the menu:
 |--------|--------------|
 | **Toggle Cell** | Flips the last tile you touched on/off. |
 | **Mode** | Cycles **PAINT → LIFE → DRAW → PAINT**. |
-| **Colors** | Toggles the color scheme: **Classic** (solid green) ↔ **Dance** (age heatmap — white newborns fading through yellow/orange/magenta to steady deep blue). |
+| **Colors** | Cycles the color scheme: **Classic** (solid green) → **Dance** (warm age heatmap: white → yellow → orange → magenta → deep blue) → **Neon** (neon age heatmap with brighter glow: cyan → magenta → lime → violet → orange). |
 | **Step** | Advances exactly one generation. |
 | **Speed…** | Opens a text box; enter generations per minute (**0 = paused**, max 120). |
 | **Reset** | Clears the whole board. |

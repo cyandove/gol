@@ -2,7 +2,7 @@
 
 A self-assembling, interactive Conway's Game of Life board for **Second Life** and **OpenSimulator**, written in LSL. Drop two scripts into a single tile prim, touch it once, and it rezzes and links a full 15×15 board on its own. Avatars then drive the simulation by walking on the board or touching cells.
 
-![LSL](https://img.shields.io/badge/language-LSL-blue) ![version](https://img.shields.io/badge/version-0.0.5-green)
+![LSL](https://img.shields.io/badge/language-LSL-blue) ![version](https://img.shields.io/badge/version-0.0.6-green)
 
 ---
 
@@ -18,10 +18,11 @@ There are **three modes**, all of which run Conway generations (B3/S23) when the
 | **LIFE** | Run when Speed > 0 | Avatars count as live neighbors — each cell adds the avatar presence in the 3×3 column above it to its neighbor count. |
 | **DRAW** | Run when Speed > 0 | Same step rules as PAINT, **plus** a fast paint pass between generations so walking leaves a continuous trail. With Speed 0 it's a pure drawing canvas. |
 
-**Color schemes** (toggled from the menu, independent of mode):
+**Color schemes** (cycled from the menu, independent of mode):
 
 - **Classic** — live cells are solid green.
 - **Dance** — a "dance floor" age heatmap: each live cell is tinted by how many generations it has survived — **white** (newborn) → **yellow** → **orange** → **magenta** → a steady **deep blue** for long-lived cells. Stable structures glow a constant color while churn sparkles through the warm hues.
+- **Neon** — the same age heatmap with a neon-sign palette and a brighter glow: **cyan** (newborn) → **magenta** → **lime** → **violet** → a steady **orange**.
 
 Other features:
 

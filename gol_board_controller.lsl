@@ -17,13 +17,16 @@
 //             Generations still run at the Speed rate; with Speed 0 it is a
 //             pure drawing canvas. Non-owner touch paints a cell alive.
 //
-// COLOR SCHEMES (independent of mode, toggled from the menu):
+// COLOR SCHEMES (independent of mode, cycled from the menu):
 //   Classic - live cells solid green.
-//   Dance   - "dance floor" age heatmap: cells are tinted by how many
-//             generations they have survived (white newborn -> yellow ->
-//             orange -> magenta -> steady deep blue), so stable structures
-//             glow a constant color while churn sparkles. Ages are tracked
-//             per cell in gAgeStr and maintained in both schemes.
+//   Dance   - age heatmap, warm: white newborn -> yellow -> orange ->
+//             magenta -> steady deep blue.
+//   Neon    - age heatmap, neon-sign palette with a brighter glow: cyan
+//             newborn -> magenta -> lime -> violet -> steady orange.
+// Dance and Neon share the same mechanic: cells are tinted by how many
+// generations they have survived, so stable structures glow a constant
+// color while churn sparkles. Ages are tracked per cell in gAgeStr and
+// maintained in every scheme.
 //
 // Self-assembly: put this script in a single tile prim along with a
 // copy of that same tile (object named "GoL Tile") containing the
@@ -39,7 +42,7 @@
 // CHANNEL MAP (inlined literals):
 //   -77001       assembly: tile HELLO/INPLACE, root CFG
 //   gDialogChan  menus and textboxes, derived from prim key
-// Version: 0.0.5
+// Version: 0.0.6
 
 // -- Configuration ------------------------------------------
 integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
@@ -60,7 +63,7 @@ integer gTouchedCell = -1;
 integer gAwait = 0;        // 1 = awaiting speed textbox, 2 = awaiting load textbox
 key     gAwaitKey = NULL_KEY;
 integer gPublic = FALSE;   // TRUE = visitors get the full menu too
-integer gTheme = 0;        // color scheme: 0 = Classic (green), 1 = Dance (age heatmap)
+integer gTheme = 0;        // color scheme: 0 = Classic (green), 1 = Dance, 2 = Neon (age heatmaps)
 string  gAgeStr = "";      // per-cell age (generations survived) as hex nibbles, len COLS*COLS
 
 // -- Assembly state -----------------------------------------
@@ -168,12 +171,28 @@ integer ageBucket(integer age) {
     return 4;                 // +7 gens  -> deep blue (steady)
 }
 
+// Palette for the current age-based scheme (gTheme 1 = Dance, 2 = Neon).
 vector bucketColor(integer b) {
+    if (gTheme == 2) {
+        // Neon Lights
+        if (b == 0) return <0.0, 1.0, 1.0>;     // electric cyan (newborn)
+        if (b == 1) return <1.0, 0.0, 0.85>;    // hot magenta
+        if (b == 2) return <0.55, 1.0, 0.0>;    // neon lime
+        if (b == 3) return <0.6, 0.0, 1.0>;     // electric violet
+        return <1.0, 0.35, 0.0>;                // vivid orange (steady)
+    }
+    // Dance (warm -> deep blue)
     if (b == 0) return <1.0, 1.0, 1.0>;     // white
     if (b == 1) return <1.0, 0.92, 0.15>;   // yellow
     if (b == 2) return <1.0, 0.45, 0.05>;   // orange
     if (b == 3) return <1.0, 0.10, 0.65>;   // magenta
     return <0.10, 0.25, 1.0>;               // deep blue
+}
+
+// Glow for a live cell under the current age-based scheme.
+float aliveGlow() {
+    if (gTheme == 2) return 0.35;   // Neon: stronger glow
+    return 0.2;                     // Dance
 }
 
 // Recompute per-cell ages for a new board state. isGen TRUE = a generation
@@ -229,7 +248,7 @@ renderDance(list oldRows, string oldAges, list newRows, string newAges) {
                 } else {
                     params += [PRIM_LINK_TARGET, link,
                         PRIM_COLOR, ALL_SIDES, bucketColor(newB), 1.0,
-                        PRIM_GLOW, ALL_SIDES, 0.2];
+                        PRIM_GLOW, ALL_SIDES, aliveGlow()];
                 }
                 if (++count >= 28) {
                     llSetLinkPrimitiveParamsFast(0, params);
@@ -270,7 +289,7 @@ renderAll() {
                 glow = 0.0;
             } else if (gTheme) {
                 col = bucketColor(ageBucket(ageOf(cell)));
-                glow = 0.2;
+                glow = aliveGlow();
             } else {
                 col = <0.1, 1.0, 0.3>;
                 glow = 0.15;
@@ -494,7 +513,8 @@ showMenu(key av) {
     string pub = "OFF";
     if (gPublic) pub = "ON";
     string colors = "Classic";
-    if (gTheme) colors = "Dance";
+    if (gTheme == 1) colors = "Dance";
+    else if (gTheme == 2) colors = "Neon";
     string txt = "Game of Life\nMode: " + mode
         + "\nColors: " + colors
         + "\nSpeed: " + (string)gGPM + " gen/min (0 = paused)"
@@ -603,9 +623,10 @@ default {
             else if (gMode == 2) llRegionSayTo(id, 0, "DRAW mode. Walk to paint continuously; generations also run when Speed > 0 (avatars keep their cell alive).");
             else llRegionSayTo(id, 0, "PAINT mode. Avatars keep their cell alive. Generations run when Speed > 0.");
         } else if (msg == "Colors") {
-            gTheme = !gTheme;
+            gTheme = (gTheme + 1) % 3;
             renderAll();
-            if (gTheme) llRegionSayTo(id, 0, "Dance floor colors ON: cells are tinted by age (white = newborn, fading through yellow/orange/magenta to steady deep blue for survivors).");
+            if (gTheme == 1) llRegionSayTo(id, 0, "Dance floor colors ON: cells tinted by age (white newborn, fading through yellow/orange/magenta to steady deep blue for survivors).");
+            else if (gTheme == 2) llRegionSayTo(id, 0, "Neon Lights colors ON: cells tinted by age (cyan newborn -> magenta -> lime -> violet -> steady orange) with a brighter glow.");
             else llRegionSayTo(id, 0, "Classic colors ON (solid green).");
         } else if (msg == "Speed...") {
             gAwait = 1;
