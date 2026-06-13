@@ -2,7 +2,7 @@
 
 A self-assembling, interactive Conway's Game of Life board for **Second Life** and **OpenSimulator**, written in LSL. Drop two scripts into a single tile prim, touch it once, and it rezzes and links a full 15×15 board on its own. Avatars then drive the simulation by walking on the board or touching cells.
 
-![LSL](https://img.shields.io/badge/language-LSL-blue) ![version](https://img.shields.io/badge/version-0.0.7-green)
+![LSL](https://img.shields.io/badge/language-LSL-blue) ![version](https://img.shields.io/badge/version-0.0.8-green)
 
 ---
 
@@ -23,6 +23,8 @@ There are **three modes**, all of which run Conway generations (B3/S23) when the
 - **Classic** — live cells are solid green.
 - **Dance** — a "dance floor" age heatmap: each live cell is tinted by how many generations it has survived — **white** (newborn) → **yellow** → **orange** → **magenta** → a steady **deep blue** for long-lived cells. Stable structures glow a constant color while churn sparkles through the warm hues.
 - **Neon** — the same age heatmap with a neon-sign palette and a brighter glow: **cyan** (newborn) → **magenta** → **lime** → **violet** → a steady **orange**.
+
+A faint **checkerboard shading** dims alternate cells slightly in every scheme, so adjacent same-colored cells stay visually distinct and the empty board shows a subtle grid. Tunable via `GRID_SHADE` in the script (set it to `1.0` to turn off).
 
 The heatmap palettes (Dance, Neon, and any you add) are **defined in a notecard**, not hardcoded. Drop a notecard named `GoL Palettes` into the board (see [`GoL Palettes.txt`](GoL%20Palettes.txt) for the format and defaults); the board reads it on load and re-reads it whenever its inventory changes, so edits apply live. With no notecard, the two built-in defaults are used. Classic is always available.
 

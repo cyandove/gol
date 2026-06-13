@@ -29,6 +29,9 @@
 // read at load and re-read on CHANGED_INVENTORY. With no notecard, two
 // built-in palettes (Dance, Neon) are used.
 //
+// A faint checkerboard (GRID_SHADE) dims odd cells slightly in every scheme so
+// adjacent same-color cells stay distinct; set GRID_SHADE = 1.0 to disable.
+//
 // Self-assembly: put this script in a single tile prim along with a
 // copy of that same tile (object named "GoL Tile") containing the
 // gol_tile_positioner script. Touch -> Build. The root rezzes all
@@ -43,7 +46,7 @@
 // CHANNEL MAP (inlined literals):
 //   -77001       assembly: tile HELLO/INPLACE, root CFG
 //   gDialogChan  menus and textboxes, derived from prim key
-// Version: 0.0.7
+// Version: 0.0.8
 
 // -- Configuration ------------------------------------------
 integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
@@ -52,6 +55,7 @@ float   CELL = 2.0;    // BUILD-TIME tile size; must match the GoL Tile prim. Af
                        // runtime geometry reads the live llGetScale() instead.
 integer MAXAGE = 8;    // cap on tracked cell age (fits one hex nibble; 8+ = oldest color)
 string  PALETTE_NC = "GoL Palettes";   // optional notecard of age-heatmap color schemes
+float   GRID_SHADE = 0.78;   // odd cells dimmed by this so neighbors stay distinct (1.0 = off)
 
 // -- Runtime state ------------------------------------------
 integer gBuilt = FALSE;
@@ -135,6 +139,14 @@ list avatarRows() {
     return rows;
 }
 
+// Subtle per-cell brightness alternation (checkerboard) so adjacent
+// same-color cells stay visually distinct and the empty board shows a faint
+// grid. Odd (x+y) cells are dimmed by GRID_SHADE.
+vector gridShade(vector col, integer x, integer y) {
+    if ((x + y) & 1) return col * GRID_SHADE;
+    return col;
+}
+
 // Update only the cells that changed, in chunked fast calls.
 renderDiff(list oldRows, list newRows) {
     list params = [];
@@ -151,11 +163,11 @@ renderDiff(list oldRows, list newRows) {
                     integer link = llList2Integer(gLinkMap, y * COLS + x);
                     if ((w >> x) & 1) {
                         params += [PRIM_LINK_TARGET, link,
-                            PRIM_COLOR, ALL_SIDES, <0.1, 1.0, 0.3>, 1.0,
+                            PRIM_COLOR, ALL_SIDES, gridShade(<0.1, 1.0, 0.3>, x, y), 1.0,
                             PRIM_GLOW, ALL_SIDES, 0.15];
                     } else {
                         params += [PRIM_LINK_TARGET, link,
-                            PRIM_COLOR, ALL_SIDES, <0.08, 0.08, 0.10>, 1.0,
+                            PRIM_COLOR, ALL_SIDES, gridShade(<0.08, 0.08, 0.10>, x, y), 1.0,
                             PRIM_GLOW, ALL_SIDES, 0.0];
                     }
                     if (++count >= 28) {
@@ -302,11 +314,11 @@ renderDance(list oldRows, string oldAges, list newRows, string newAges) {
                 integer link = llList2Integer(gLinkMap, cell);
                 if (newB == -1) {
                     params += [PRIM_LINK_TARGET, link,
-                        PRIM_COLOR, ALL_SIDES, <0.08, 0.08, 0.10>, 1.0,
+                        PRIM_COLOR, ALL_SIDES, gridShade(<0.08, 0.08, 0.10>, x, y), 1.0,
                         PRIM_GLOW, ALL_SIDES, 0.0];
                 } else {
                     params += [PRIM_LINK_TARGET, link,
-                        PRIM_COLOR, ALL_SIDES, bucketColor(newB), 1.0,
+                        PRIM_COLOR, ALL_SIDES, gridShade(bucketColor(newB), x, y), 1.0,
                         PRIM_GLOW, ALL_SIDES, aliveGlow()];
                 }
                 if (++count >= 28) {
@@ -354,7 +366,7 @@ renderAll() {
                 glow = 0.15;
             }
             params += [PRIM_LINK_TARGET, llList2Integer(gLinkMap, cell),
-                PRIM_COLOR, ALL_SIDES, col, 1.0,
+                PRIM_COLOR, ALL_SIDES, gridShade(col, x, y), 1.0,
                 PRIM_GLOW, ALL_SIDES, glow];
             if (++count >= 28) {
                 llSetLinkPrimitiveParamsFast(0, params);
