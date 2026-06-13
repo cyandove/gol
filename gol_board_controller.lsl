@@ -39,7 +39,7 @@
 // CHANNEL MAP (inlined literals):
 //   -77001       assembly: tile HELLO/INPLACE, root CFG
 //   gDialogChan  menus and textboxes, derived from prim key
-// Version: 1.0
+// Version: 0.0.5
 
 // -- Configuration ------------------------------------------
 integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
