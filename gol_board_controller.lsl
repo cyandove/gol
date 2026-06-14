@@ -36,27 +36,31 @@
 // A faint checkerboard (GRID_SHADE) dims odd cells slightly in every scheme so
 // adjacent same-color cells stay distinct; set GRID_SHADE = 1.0 to disable.
 //
-// Self-assembly: put this script in a single tile prim along with a
-// copy of that same tile (object named "GoL Tile") containing the
-// gol_tile_positioner script. Touch -> Build. The root rezzes all
-// other tiles, they teleport into place with llSetRegionPos, and the
-// root links them (about 1 second per tile, one-time cost).
+// Self-assembly: put this script in a single tile prim along with the
+// gol_assembler script and a copy of that same tile (object named "GoL Tile")
+// containing the gol_tile_positioner script. Touch -> Build. The assembler
+// rezzes all other tiles, they teleport into place with llSetRegionPos, and the
+// assembler links them (about 1 second per tile, one-time cost), then hands the
+// finished linkset back to this controller. Assembly lives in its own script so
+// this controller keeps its full 64 KB for the running board.
 //
 // Resizing: once built, the whole linkset may be stretched larger or
 // smaller in-world. The prim count never changes; all runtime geometry
 // (avatar detection, cell<->link mapping) reads the live llGetScale(),
 // so cells stay aligned at any size.
 //
-// CHANNEL MAP (inlined literals):
-//   -77001       assembly: tile HELLO/INPLACE, root CFG
+// CHANNEL / MESSAGE MAP (inlined literals):
 //   gDialogChan  menus and textboxes, derived from prim key
-// Version: 0.0.10
+//   link 201     controller -> assembler: BUILD
+//   link 202     assembler -> controller: BUILT (linking done; derive map + start)
+//   link 203     assembler -> controller: ABORT (assembly could not start)
+// Version: 0.0.12
 
 // -- Configuration ------------------------------------------
 integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
-float   CELL = 2.0;    // BUILD-TIME tile size; must match the GoL Tile prim. After
-                       // assembly the board may be freely resized in-world: all
-                       // runtime geometry reads the live llGetScale() instead.
+                       // BUILD-TIME tile size lives in gol_assembler (CELL); after
+                       // assembly the board may be freely resized in-world, since all
+                       // runtime geometry here reads the live llGetScale() instead.
 integer MAXAGE = 8;    // cap on tracked cell age (fits one hex nibble; 8+ = oldest color)
 string  PALETTE_NC = "GoL Palettes";   // optional notecard of age-heatmap color schemes
 float   GRID_SHADE = 0.78;   // odd cells dimmed by this so neighbors stay distinct (1.0 = off)
@@ -71,7 +75,9 @@ integer gMode  = 0;        // 0 = PAINT, 1 = LIFE, 2 = DRAW
 float   gGPM   = 0.0;      // generations per minute, 0 = paused
 float   gLastGen = 0.0;    // llGetTime() of last generation (DRAW mode gating)
 list    gRows;             // live-cell bitfield, one integer per row
-list    gLinkMap;          // cell index (y*COLS+x) -> link number
+string  gLinkStr;          // cell index (y*COLS+x) -> link number, packed as 2 hex
+                           // chars per cell (a string is far cheaper than a 225-int
+                           // list; keeps headroom under the 64 KB ceiling)
 integer gDialogChan;
 integer gTouchedCell = -1;
 integer gAwait = 0;        // 1 = awaiting speed textbox, 2 = awaiting load textbox
@@ -96,13 +102,32 @@ list    gTmpColors;
 list    gTmpGlow;
 
 // -- Assembly state -----------------------------------------
-integer gAssembling = FALSE;
-integer gAsmListen;
-integer gPlaced = 0;
-list    gSeen;             // 8-int bitfield of which tile indices reported in
-list    gTileKeys;         // keys of placed tiles
+// The one-time rez/teleport/link sequence lives in the gol_assembler script
+// (same root prim) to keep this script's memory free. We only track whether a
+// build is currently in flight so touches during assembly are ignored.
+integer gBuilding = FALSE;
 
 // -- Helpers ------------------------------------------------
+// Two-hex encoding of a link number (1..225 fits in a byte) for gLinkStr.
+string hex2(integer v) {
+    string H = "0123456789ABCDEF";
+    return llGetSubString(H, (v >> 4) & 15, (v >> 4) & 15)
+         + llGetSubString(H, v & 15, v & 15);
+}
+// Forward map: cell index -> link number.
+integer cellLink(integer cell) {
+    return (integer)("0x" + llGetSubString(gLinkStr, cell << 1, (cell << 1) + 1));
+}
+// Reverse map: link number -> cell index (linear scan; only used on touch).
+integer linkCell(integer link) {
+    integer total = COLS * COLS;
+    integer c;
+    for (c = 0; c < total; c++) {
+        if (cellLink(c) == link) return c;
+    }
+    return -1;
+}
+
 integer cellAt(list rows, integer x, integer y) {
     if (x < 0 || y < 0 || x >= COLS || y >= COLS) return 0;
     return (llList2Integer(rows, y) >> x) & 1;
@@ -170,7 +195,7 @@ renderDiff(list oldRows, list newRows) {
         if (diff) {
             for (x = 0; x < COLS; x++) {
                 if ((diff >> x) & 1) {
-                    integer link = llList2Integer(gLinkMap, y * COLS + x);
+                    integer link = cellLink(y * COLS + x);
                     if ((w >> x) & 1) {
                         params += [PRIM_LINK_TARGET, link,
                             PRIM_COLOR, ALL_SIDES, gridShade(<0.1, 1.0, 0.3>, x, y), 1.0,
@@ -180,7 +205,7 @@ renderDiff(list oldRows, list newRows) {
                             PRIM_COLOR, ALL_SIDES, gridShade(<0.08, 0.08, 0.10>, x, y), 1.0,
                             PRIM_GLOW, ALL_SIDES, 0.0];
                     }
-                    if (++count >= 28) {
+                    if (++count >= 16) {
                         llSetLinkPrimitiveParamsFast(0, params);
                         params = [];
                         count = 0;
@@ -327,7 +352,7 @@ renderDance(list oldRows, string oldAges, list newRows, string newAges) {
             integer newB = -1;
             if ((w >> x) & 1) newB = ageBucket((integer)("0x" + llGetSubString(newAges, cell, cell)));
             if (oldB != newB) {
-                integer link = llList2Integer(gLinkMap, cell);
+                integer link = cellLink(cell);
                 if (newB == -1) {
                     params += [PRIM_LINK_TARGET, link,
                         PRIM_COLOR, ALL_SIDES, gridShade(<0.08, 0.08, 0.10>, x, y), 1.0,
@@ -337,7 +362,7 @@ renderDance(list oldRows, string oldAges, list newRows, string newAges) {
                         PRIM_COLOR, ALL_SIDES, gridShade(bucketColor(newB), x, y), 1.0,
                         PRIM_GLOW, ALL_SIDES, aliveGlow()];
                 }
-                if (++count >= 28) {
+                if (++count >= 16) {
                     llSetLinkPrimitiveParamsFast(0, params);
                     params = [];
                     count = 0;
@@ -393,10 +418,10 @@ renderRainbow(list oldRows, list newRows, integer offset) {
                     col = <0.08, 0.08, 0.10>;
                     glow = 0.0;
                 }
-                params += [PRIM_LINK_TARGET, llList2Integer(gLinkMap, y * COLS + x),
+                params += [PRIM_LINK_TARGET, cellLink(y * COLS + x),
                     PRIM_COLOR, ALL_SIDES, gridShade(col, x, y), 1.0,
                     PRIM_GLOW, ALL_SIDES, glow];
-                if (++count >= 28) {
+                if (++count >= 16) {
                     llSetLinkPrimitiveParamsFast(0, params);
                     params = [];
                     count = 0;
@@ -444,7 +469,7 @@ renderAll() {
                 col = bucketColor(ageBucket(ageOf(cell)));
                 glow = aliveGlow();
             }
-            params += [PRIM_LINK_TARGET, llList2Integer(gLinkMap, cell),
+            params += [PRIM_LINK_TARGET, cellLink(cell),
                 PRIM_COLOR, ALL_SIDES, gridShade(col, x, y), 1.0,
                 PRIM_GLOW, ALL_SIDES, glow];
             if (++count >= 28) {
@@ -599,14 +624,18 @@ initBoard() {
     gMode = 0;
     renderAll();
     applyTimer();
-    llOwnerSay("Board ready. PAINT mode: walk on tiles or touch them to set cells. Generations run when Speed > 0. Owner-touch any tile for the menu.");
+    llOwnerSay("Board ready (free memory: " + (string)llGetFreeMemory()
+        + " bytes). PAINT mode: walk on tiles or touch them to set cells."
+        + " Generations run when Speed > 0. Owner-touch any tile for the menu.");
 }
 
 buildLinkMap() {
-    gLinkMap = [];
     integer total = COLS * COLS;
+    // Build into a transient string list, then dump to gLinkStr and free it. The
+    // persistent map is the packed string, not a 225-int list.
+    list tmp = [];
     integer i;
-    for (i = 0; i < total; i++) gLinkMap += [1];   // default to root (cell 0)
+    for (i = 0; i < total; i++) tmp += ["01"];     // default to root (link 1)
     vector scale = llGetScale();                   // child offsets scale with the linkset
     integer prims = llGetNumberOfPrims();
     integer link;
@@ -616,45 +645,11 @@ buildLinkMap() {
         integer gy = llRound(local.y / scale.y);
         if (gx >= 0 && gy >= 0 && gx < COLS && gy < COLS) {
             integer idx = gy * COLS + gx;
-            gLinkMap = llListReplaceList(gLinkMap, [link], idx, idx);
+            tmp = llListReplaceList(tmp, [hex2(link)], idx, idx);
         }
     }
-}
-
-startBuild() {
-    if (llGetInventoryType("GoL Tile") != INVENTORY_OBJECT) {
-        llOwnerSay("Missing object 'GoL Tile' in my inventory. Add a copy of this tile (with the positioner script inside) named exactly: GoL Tile");
-        return;
-    }
-    gAssembling = TRUE;
-    gPlaced = 0;
-    gTileKeys = [];
-    gSeen = [0, 0, 0, 0, 0, 0, 0, 0];
-    gAsmListen = llListen(-77001, "", NULL_KEY, "");
-    integer total = COLS * COLS;
-    llOwnerSay("Rezzing " + (string)(total - 1) + " tiles...");
-    integer i;
-    for (i = 1; i < total; i++) {
-        // rez above the root in a loose stack; tiles teleport themselves into place
-        vector p = llGetPos() + <0.0, 0.0, 2.0 + (float)(i % 20) * 0.15>;
-        llRezObject("GoL Tile", p, ZERO_VECTOR, llGetRot(), i);
-    }
-    llOwnerSay("Tiles rezzed. Waiting for them to take position...");
-}
-
-linkAll() {
-    llOwnerSay("Linking tiles. SL forces ~1 second per link, so this takes a few minutes. One-time cost.");
-    integer n = llGetListLength(gTileKeys);
-    integer i;
-    for (i = 0; i < n; i++) {
-        llCreateLink(llList2Key(gTileKeys, i), TRUE);
-        if ((i + 1) % 25 == 0) llOwnerSay("Linked " + (string)(i + 1) + " / " + (string)n);
-    }
-    gTileKeys = [];
-    llListenRemove(gAsmListen);
-    gAssembling = FALSE;
-    buildLinkMap();
-    initBoard();
+    gLinkStr = llDumpList2String(tmp, "");
+    tmp = [];
 }
 
 showMenu(key av) {
@@ -729,15 +724,15 @@ default {
         key av = llDetectedKey(0);
         if (!gBuilt) {
             if (av != llGetOwner()) return;
-            if (gAssembling) {
-                llOwnerSay("Assembly in progress (" + (string)gPlaced + " tiles placed).");
+            if (gBuilding) {
+                llOwnerSay("Assembly in progress, please wait...");
                 return;
             }
             llDialog(av, "Build the " + (string)COLS + "x" + (string)COLS + " board?", ["Build", "Cancel"], gDialogChan);
             return;
         }
         integer link = llDetectedLinkNumber(0);
-        integer cell = llListFindList(gLinkMap, [link]);
+        integer cell = linkCell(link);
         if (cell == -1) return;
         if (av != llGetOwner() && !gPublic) {
             // visitors paint by touch when menu is private
@@ -750,31 +745,6 @@ default {
     }
 
     listen(integer ch, string name, key id, string msg) {
-        // -- assembly channel --
-        if (ch == -77001) {
-            list parts = llParseStringKeepNulls(msg, ["|"], []);
-            string cmd = llList2String(parts, 0);
-            integer idx = (integer)llList2String(parts, 1);
-            if (idx < 1 || idx >= COLS * COLS) return;
-            if (cmd == "HELLO") {
-                llRegionSayTo(id, -77001, "CFG|" + (string)llGetPos() + "|"
-                    + (string)llGetRot() + "|" + (string)CELL + "|" + (string)COLS);
-            } else if (cmd == "INPLACE") {
-                integer w = idx / 32;
-                integer b = idx % 32;
-                integer word = llList2Integer(gSeen, w);
-                if ((word >> b) & 1) return;   // duplicate report
-                gSeen = llListReplaceList(gSeen, [word | (1 << b)], w, w);
-                gTileKeys += [id];
-                gPlaced++;
-                if (gPlaced == COLS * COLS - 1) {
-                    llOwnerSay("All tiles in place. Requesting link permission...");
-                    llRequestPermissions(llGetOwner(), PERMISSION_CHANGE_LINKS);
-                }
-            }
-            return;
-        }
-
         // -- dialog channel --
         if (id != llGetOwner() && !gPublic) return;
         if (gAwait == 1 && id == gAwaitKey) {
@@ -792,7 +762,10 @@ default {
             return;
         }
         if (msg == "Build") {
-            if (id == llGetOwner() && !gBuilt && !gAssembling) startBuild();
+            if (id == llGetOwner() && !gBuilt && !gBuilding) {
+                gBuilding = TRUE;
+                llMessageLinked(LINK_THIS, 201, "", NULL_KEY);   // assembler does the work
+            }
         } else if (msg == "Toggle Cell") {
             if (gTouchedCell != -1) toggleCell(gTouchedCell);
         } else if (msg == "Step") {
@@ -832,8 +805,14 @@ default {
         }
     }
 
-    run_time_permissions(integer perm) {
-        if (perm & PERMISSION_CHANGE_LINKS) linkAll();
+    link_message(integer sender, integer num, string str, key id) {
+        if (num == 202) {            // assembler finished linking the tiles
+            gBuilding = FALSE;
+            buildLinkMap();          // derive cell -> link map from the live linkset
+            initBoard();
+        } else if (num == 203) {     // assembler aborted (e.g. no GoL Tile object)
+            gBuilding = FALSE;
+        }
     }
 
     timer() {
