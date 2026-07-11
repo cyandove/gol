@@ -54,7 +54,7 @@
 //   link 201     controller -> assembler: BUILD
 //   link 202     assembler -> controller: BUILT (linking done; derive map + start)
 //   link 203     assembler -> controller: ABORT (assembly could not start)
-// Version: 0.0.12
+// Version: 0.0.12audio
 
 // -- Configuration ------------------------------------------
 integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
@@ -68,6 +68,19 @@ float   ANIM_DT = 0.2;       // base timer tick when something needs continuous 
 float   RAINBOW_DT = 0.35;   // Rainbow scheme: seconds between diagonal scroll steps
 float   RAINBOW_GLOW = 0.2;  // glow of live cells in the Rainbow scheme
 float   RAINBOW_HUE = 0.8;   // hue span across the diagonal: red(0) -> violet(0.8)
+
+// -- Sonification (Audioscape) ------------------------------
+// Every generation, each COLUMN that gained a birth rings that column's note
+// of an ordered scale pool in the Audioscape sound_bank (root prim). A glider
+// sweeping across the board becomes an arpeggio. One note per column (not per
+// cell) keeps us well under the ~64-deep link-message queue.
+//   Requires sound_bank.lsl + a "Sound Bank" notecard in the ROOT prim, with a
+//   `SCALE_POOL` pool of notes listed in pitch order. No sound bank present =>
+//   the link messages are simply unheard; nothing breaks. Set SOUND_ON = FALSE
+//   to silence without removing the bank.
+integer SOUND_ON   = TRUE;
+integer LM_SOUND   = 5001;      // controller -> sound_bank : "<key>[|<vol>]"
+string  SCALE_POOL = "penta";   // ordered pool in the notecard (pentatonic = always consonant)
 
 // -- Runtime state ------------------------------------------
 integer gBuilt = FALSE;
@@ -432,6 +445,23 @@ renderRainbow(list oldRows, list newRows, integer offset) {
     if (count) llSetLinkPrimitiveParamsFast(0, params);
 }
 
+// Ring the scale note for every COLUMN that gained a live cell this generation.
+// A birth is a cell dead in oldRows but alive in newRows; OR the per-row birth
+// bits together to collapse to a column mask, then play each set column's note
+// by index (@idx wraps modulo the pool length, so any COLS is safe).
+sonifyBirths(list oldRows, list newRows) {
+    integer births = 0;                 // column mask: bit x set = a birth in column x
+    integer y;
+    for (y = 0; y < COLS; y++)
+        births = births | (llList2Integer(newRows, y) & ~llList2Integer(oldRows, y));
+    if (births == 0) return;
+    integer x;
+    for (x = 0; x < COLS; x++)
+        if (births & (1 << x))
+            llMessageLinked(LINK_THIS, LM_SOUND,
+                "@idx|" + SCALE_POOL + "|" + (string)x, NULL_KEY);
+}
+
 // Apply a new board state: update ages, render the change under the current
 // color scheme, and store the result. All board mutators go through here.
 commitRows(list newRows, integer isGen) {
@@ -439,6 +469,7 @@ commitRows(list newRows, integer isGen) {
     if (gTheme == 0)      renderDiff(gRows, newRows);
     else if (isRainbow()) renderRainbow(gRows, newRows, gRainbowOffset);
     else                  renderDance(gRows, gAgeStr, newRows, newAges);
+    if (SOUND_ON && isGen) sonifyBirths(gRows, newRows);
     gRows = newRows;
     gAgeStr = newAges;
 }
