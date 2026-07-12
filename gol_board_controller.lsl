@@ -5,7 +5,7 @@
 // in how avatars above the board affect cells, and DRAW additionally paints
 // continuously between generations.
 // PAINT mode: a cell with an avatar standing on it is forced alive each
-//             generation; touching a tile toggles it (non-owners toggle
+//             generation; touching a cell toggles it (non-owners toggle
 //             directly by touch).
 // LIFE mode:  avatars count as live neighbors. Each cell counts its
 //             8 board neighbors plus binary avatar presence in the
@@ -36,11 +36,15 @@
 // A faint checkerboard (GRID_SHADE) dims odd cells slightly in every scheme so
 // adjacent same-color cells stay distinct; set GRID_SHADE = 1.0 to disable.
 //
-// Self-assembly: put this script in a single tile prim along with the
-// gol_assembler script and a copy of that same tile (object named "GoL Tile")
-// containing the gol_tile_positioner script. Touch -> Build. The assembler
-// rezzes all other tiles, they teleport into place with llSetRegionPos, and the
-// assembler links them (about 1 second per tile, one-time cost), then hands the
+// Rendering: the board is COLS x COLS cells drawn on STRIPS strip meshes, each
+// carrying STRIP_W cells as STRIP_W independent material faces. A cell maps to a
+// (strip link, face) pair: cellLink() gives the link, faceOfCell() the face.
+//
+// Self-assembly: put this script in one strip prim (the root) along with the
+// gol_assembler script and a copy of that strip (object named "GoL Strip")
+// containing the gol_tile_positioner script. Touch -> Build. The assembler rezzes
+// the remaining strips, they teleport into place with llSetRegionPos, and the
+// assembler links them (about 1 second per strip, one-time cost), then hands the
 // finished linkset back to this controller. Assembly lives in its own script so
 // this controller keeps its full 64 KB for the running board.
 //
@@ -54,13 +58,21 @@
 //   link 201     controller -> assembler: BUILD
 //   link 202     assembler -> controller: BUILT (linking done; derive map + start)
 //   link 203     assembler -> controller: ABORT (assembly could not start)
-// Version: 0.0.12
+// Version: 0.1.0-mesh
 
 // -- Configuration ------------------------------------------
-integer COLS = 15;     // board is COLS x COLS tiles (225 prims, under the 256 link cap)
-                       // BUILD-TIME tile size lives in gol_assembler (CELL); after
-                       // assembly the board may be freely resized in-world, since all
-                       // runtime geometry here reads the live llGetScale() instead.
+integer COLS = 16;     // board is COLS x COLS cells (256), rendered on 8-face
+                       // strip meshes (STRIPS prims) rather than one prim per
+                       // cell. BUILD-TIME cell size lives in gol_assembler (CELL);
+                       // after assembly the board may be freely resized in-world,
+                       // since all runtime geometry reads the live llGetScale().
+integer STRIP_W = 8;   // cells carried per strip mesh (its 8 colorable material faces)
+integer STRIPS_PER_ROW = 2;  // = COLS / STRIP_W (two 8-cell strips make a 16-wide row)
+integer STRIPS = 32;         // = COLS * STRIPS_PER_ROW : total strip prims (~15 LI)
+// In-strip column (0..STRIP_W-1) -> mesh face number. Identity by default. If the
+// uploaded "GoL Strip" mesh numbers its faces in a different order/direction, adjust
+// ONLY this list to match the asset; the whole cell<->face mapping derives from it.
+list    FACE_ORDER = [0, 1, 2, 3, 4, 5, 6, 7];
 integer MAXAGE = 8;    // cap on tracked cell age (fits one hex nibble; 8+ = oldest color)
 string  PALETTE_NC = "GoL Palettes";   // optional notecard of age-heatmap color schemes
 float   GRID_SHADE = 0.78;   // odd cells dimmed by this so neighbors stay distinct (1.0 = off)
@@ -75,9 +87,9 @@ integer gMode  = 0;        // 0 = PAINT, 1 = LIFE, 2 = DRAW
 float   gGPM   = 0.0;      // generations per minute, 0 = paused
 float   gLastGen = 0.0;    // llGetTime() of last generation (DRAW mode gating)
 list    gRows;             // live-cell bitfield, one integer per row
-string  gLinkStr;          // cell index (y*COLS+x) -> link number, packed as 2 hex
-                           // chars per cell (a string is far cheaper than a 225-int
-                           // list; keeps headroom under the 64 KB ceiling)
+string  gLinkStr;          // strip slot (y*STRIPS_PER_ROW + x/STRIP_W) -> link number,
+                           // packed as 2 hex chars per strip. Only STRIPS entries; the
+                           // face within a strip is derived arithmetically (faceOfCell).
 integer gDialogChan;
 integer gTouchedCell = -1;
 integer gAwait = 0;        // 1 = awaiting speed textbox, 2 = awaiting load textbox
@@ -108,22 +120,35 @@ list    gTmpGlow;
 integer gBuilding = FALSE;
 
 // -- Helpers ------------------------------------------------
-// Two-hex encoding of a link number (1..225 fits in a byte) for gLinkStr.
+// Two-hex encoding of a link number (1..STRIPS fits in a byte) for gLinkStr.
 string hex2(integer v) {
     string H = "0123456789ABCDEF";
     return llGetSubString(H, (v >> 4) & 15, (v >> 4) & 15)
          + llGetSubString(H, v & 15, v & 15);
 }
-// Forward map: cell index -> link number.
-integer cellLink(integer cell) {
-    return (integer)("0x" + llGetSubString(gLinkStr, cell << 1, (cell << 1) + 1));
+// Which mesh face carries a cell, from its column (x within its 8-cell strip).
+integer faceOfCell(integer x) {
+    return llList2Integer(FACE_ORDER, x & (STRIP_W - 1));   // x % STRIP_W
 }
-// Reverse map: link number -> cell index (linear scan; only used on touch).
-integer linkCell(integer link) {
-    integer total = COLS * COLS;
-    integer c;
-    for (c = 0; c < total; c++) {
-        if (cellLink(c) == link) return c;
+// Forward map: cell index -> link number of the strip that carries it.
+integer cellLink(integer cell) {
+    integer x = cell % COLS;
+    integer strip = (cell / COLS) * STRIPS_PER_ROW + (x / STRIP_W);
+    return (integer)("0x" + llGetSubString(gLinkStr, strip << 1, (strip << 1) + 1));
+}
+// Reverse map: (link, touched face) -> cell index (only used on touch). Find the
+// strip slot holding this link, invert the face to an in-strip column, combine.
+integer linkFaceCell(integer link, integer face) {
+    integer col = llListFindList(FACE_ORDER, [face]);   // in-strip column 0..STRIP_W-1
+    if (col == -1) return -1;
+    integer slot;
+    for (slot = 0; slot < STRIPS; slot++) {
+        integer l = (integer)("0x" + llGetSubString(gLinkStr, slot << 1, (slot << 1) + 1));
+        if (l == link) {
+            integer y = slot / STRIPS_PER_ROW;
+            integer h = slot % STRIPS_PER_ROW;
+            return y * COLS + (h * STRIP_W + col);
+        }
     }
     return -1;
 }
@@ -146,16 +171,19 @@ integer countArea(list rows, integer x, integer y, integer includeCenter) {
 }
 
 // Binary avatar occupancy per cell, as a rows bitfield. Geometry is derived
-// from the root prim's LIVE scale, so detection stays correct after the
-// owner resizes the linkset in-world (tile size = spacing = llGetScale()).
+// from the root prim's LIVE scale, so detection stays correct after the owner
+// resizes the linkset in-world. The root is strip 0 (STRIP_W cells wide, centered
+// on its cells), so per-cell spacing in x is scale.x / STRIP_W and the root center
+// sits at in-strip column (STRIP_W-1)/2, which the +offset below undoes.
 list avatarRows() {
     list rows = [];
     integer i;
     for (i = 0; i < COLS; i++) rows += [0];
     vector rootPos = llGetPos();
     rotation rootRot = llGetRot();
-    vector scale = llGetScale();             // current tile size; tracks linkset resize
-    float top = scale.z * 0.5;               // local z of the tile's top surface
+    vector scale = llGetScale();             // strip size; tracks linkset resize
+    float cellX = scale.x / (float)STRIP_W;  // per-cell spacing along the strip
+    float top = scale.z * 0.5;               // local z of the strip's top surface
     list avs = llGetAgentList(AGENT_LIST_REGION, []);
     integer n = llGetListLength(avs);
     for (i = 0; i < n; i++) {
@@ -163,7 +191,7 @@ list avatarRows() {
         vector local = (llList2Vector(det, 0) - rootPos) / rootRot;
         // accept avatars standing on or just above the surface, scaled to thickness
         if (local.z > top - 0.5 && local.z < top + 3.0) {
-            integer gx = llRound(local.x / scale.x);
+            integer gx = llRound(local.x / cellX + (float)(STRIP_W - 1) * 0.5);
             integer gy = llRound(local.y / scale.y);
             if (gx >= 0 && gy >= 0 && gx < COLS && gy < COLS) {
                 integer row = llList2Integer(rows, gy) | (1 << gx);
@@ -196,14 +224,15 @@ renderDiff(list oldRows, list newRows) {
             for (x = 0; x < COLS; x++) {
                 if ((diff >> x) & 1) {
                     integer link = cellLink(y * COLS + x);
+                    integer face = faceOfCell(x);
                     if ((w >> x) & 1) {
                         params += [PRIM_LINK_TARGET, link,
-                            PRIM_COLOR, ALL_SIDES, gridShade(<0.1, 1.0, 0.3>, x, y), 1.0,
-                            PRIM_GLOW, ALL_SIDES, 0.15];
+                            PRIM_COLOR, face, gridShade(<0.1, 1.0, 0.3>, x, y), 1.0,
+                            PRIM_GLOW, face, 0.15];
                     } else {
                         params += [PRIM_LINK_TARGET, link,
-                            PRIM_COLOR, ALL_SIDES, gridShade(<0.08, 0.08, 0.10>, x, y), 1.0,
-                            PRIM_GLOW, ALL_SIDES, 0.0];
+                            PRIM_COLOR, face, gridShade(<0.08, 0.08, 0.10>, x, y), 1.0,
+                            PRIM_GLOW, face, 0.0];
                     }
                     if (++count >= 16) {
                         llSetLinkPrimitiveParamsFast(0, params);
@@ -353,14 +382,15 @@ renderDance(list oldRows, string oldAges, list newRows, string newAges) {
             if ((w >> x) & 1) newB = ageBucket((integer)("0x" + llGetSubString(newAges, cell, cell)));
             if (oldB != newB) {
                 integer link = cellLink(cell);
+                integer face = faceOfCell(x);
                 if (newB == -1) {
                     params += [PRIM_LINK_TARGET, link,
-                        PRIM_COLOR, ALL_SIDES, gridShade(<0.08, 0.08, 0.10>, x, y), 1.0,
-                        PRIM_GLOW, ALL_SIDES, 0.0];
+                        PRIM_COLOR, face, gridShade(<0.08, 0.08, 0.10>, x, y), 1.0,
+                        PRIM_GLOW, face, 0.0];
                 } else {
                     params += [PRIM_LINK_TARGET, link,
-                        PRIM_COLOR, ALL_SIDES, gridShade(bucketColor(newB), x, y), 1.0,
-                        PRIM_GLOW, ALL_SIDES, aliveGlow()];
+                        PRIM_COLOR, face, gridShade(bucketColor(newB), x, y), 1.0,
+                        PRIM_GLOW, face, aliveGlow()];
                 }
                 if (++count >= 16) {
                     llSetLinkPrimitiveParamsFast(0, params);
@@ -418,9 +448,10 @@ renderRainbow(list oldRows, list newRows, integer offset) {
                     col = <0.08, 0.08, 0.10>;
                     glow = 0.0;
                 }
+                integer face = faceOfCell(x);
                 params += [PRIM_LINK_TARGET, cellLink(y * COLS + x),
-                    PRIM_COLOR, ALL_SIDES, gridShade(col, x, y), 1.0,
-                    PRIM_GLOW, ALL_SIDES, glow];
+                    PRIM_COLOR, face, gridShade(col, x, y), 1.0,
+                    PRIM_GLOW, face, glow];
                 if (++count >= 16) {
                     llSetLinkPrimitiveParamsFast(0, params);
                     params = [];
@@ -469,9 +500,10 @@ renderAll() {
                 col = bucketColor(ageBucket(ageOf(cell)));
                 glow = aliveGlow();
             }
+            integer face = faceOfCell(x);
             params += [PRIM_LINK_TARGET, cellLink(cell),
-                PRIM_COLOR, ALL_SIDES, gridShade(col, x, y), 1.0,
-                PRIM_GLOW, ALL_SIDES, glow];
+                PRIM_COLOR, face, gridShade(col, x, y), 1.0,
+                PRIM_GLOW, face, glow];
             if (++count >= 28) {
                 llSetLinkPrimitiveParamsFast(0, params);
                 params = [];
@@ -625,27 +657,29 @@ initBoard() {
     renderAll();
     applyTimer();
     llOwnerSay("Board ready (free memory: " + (string)llGetFreeMemory()
-        + " bytes). PAINT mode: walk on tiles or touch them to set cells."
-        + " Generations run when Speed > 0. Owner-touch any tile for the menu.");
+        + " bytes). PAINT mode: walk on the board or touch cells to set them."
+        + " Generations run when Speed > 0. Owner-touch any cell for the menu.");
 }
 
 buildLinkMap() {
-    integer total = COLS * COLS;
-    // Build into a transient string list, then dump to gLinkStr and free it. The
-    // persistent map is the packed string, not a 225-int list.
+    // gLinkStr maps STRIP SLOT -> link number (2 hex each); the face within a
+    // strip is derived by faceOfCell, so we store only STRIPS entries. Build into
+    // a transient string list, then dump to the packed string and free it.
     list tmp = [];
     integer i;
-    for (i = 0; i < total; i++) tmp += ["01"];     // default to root (link 1)
-    vector scale = llGetScale();                   // child offsets scale with the linkset
+    for (i = 0; i < STRIPS; i++) tmp += ["01"];    // default to root (link 1 = slot 0)
+    vector scale = llGetScale();                   // strip extent: x = STRIP_W cells, y = 1 cell
     integer prims = llGetNumberOfPrims();
     integer link;
     for (link = 2; link <= prims; link++) {
         vector local = llList2Vector(llGetLinkPrimitiveParams(link, [PRIM_POS_LOCAL]), 0);
-        integer gx = llRound(local.x / scale.x);
-        integer gy = llRound(local.y / scale.y);
-        if (gx >= 0 && gy >= 0 && gx < COLS && gy < COLS) {
-            integer idx = gy * COLS + gx;
-            tmp = llListReplaceList(tmp, [hex2(link)], idx, idx);
+        // Root (strip 0) centers on its 8 cells, so a strip's local offset is
+        // <h * (STRIP_W cells), y * (1 cell)> = <h * scale.x, y * scale.y>.
+        integer h = llRound(local.x / scale.x);    // which half-row (0..STRIPS_PER_ROW-1)
+        integer gy = llRound(local.y / scale.y);   // which row (0..COLS-1)
+        if (h >= 0 && gy >= 0 && h < STRIPS_PER_ROW && gy < COLS) {
+            integer slot = gy * STRIPS_PER_ROW + h;
+            tmp = llListReplaceList(tmp, [hex2(link)], slot, slot);
         }
     }
     gLinkStr = llDumpList2String(tmp, "");
@@ -679,7 +713,7 @@ default {
         loadPalettes();   // built-in defaults now, GoL Palettes notecard if present
         // Recovery: if we are already a fully linked board (e.g. after a
         // script reset), rebuild the link map instead of asking to build.
-        if (llGetNumberOfPrims() == COLS * COLS) {
+        if (llGetNumberOfPrims() == STRIPS) {
             buildLinkMap();
             initBoard();
         } else {
@@ -732,7 +766,8 @@ default {
             return;
         }
         integer link = llDetectedLinkNumber(0);
-        integer cell = linkCell(link);
+        integer face = llDetectedTouchFace(0);
+        integer cell = linkFaceCell(link, face);
         if (cell == -1) return;
         if (av != llGetOwner() && !gPublic) {
             // visitors paint by touch when menu is private
@@ -806,11 +841,11 @@ default {
     }
 
     link_message(integer sender, integer num, string str, key id) {
-        if (num == 202) {            // assembler finished linking the tiles
+        if (num == 202) {            // assembler finished linking the strips
             gBuilding = FALSE;
-            buildLinkMap();          // derive cell -> link map from the live linkset
+            buildLinkMap();          // derive strip -> link map from the live linkset
             initBoard();
-        } else if (num == 203) {     // assembler aborted (e.g. no GoL Tile object)
+        } else if (num == 203) {     // assembler aborted (e.g. no GoL Strip object)
             gBuilding = FALSE;
         }
     }

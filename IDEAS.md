@@ -5,9 +5,17 @@ entry should be self-contained enough to act on cold.
 
 ---
 
-## Reduce Land Impact via an 8-face mesh (keep 15×15 resolution)
+## Reduce Land Impact via an 8-face mesh — IMPLEMENTED (0.1.0-mesh, 16×16)
 
-**Motivation:** the board is currently 225 legacy prims ≈ **225 Land Impact**.
+> **Done.** Shipped on branch `investigate-mesh`: the board now renders 16×16 =
+> 256 cells on **32 eight-face strip meshes** (~15 LI). 16 was chosen over the
+> original 15 so each row tiles into exactly two 8-cell strips (no wasted face
+> from the old uneven 8+7). The mesh itself is an external asset — spec in
+> [MESH.md](MESH.md) — and the LSL reconciles with its face numbering through the
+> single `FACE_ORDER` list in `gol_board_controller.lsl`. The notes below are the
+> original design record.
+
+**Motivation:** the board was 225 legacy prims ≈ **225 Land Impact**.
 That's a large chunk of a parcel's allowance. The goal is to cut LI while
 keeping the full 15×15 resolution, native (always-visible) rendering, glow, and
 avatar-walk detection.
@@ -65,4 +73,6 @@ avatar-walk detection.
   auto-play. Also heavier per-viewer, and needs a hosted page or the prim acting
   as an HTTP server that the page polls.
 
-**Status:** not started. Revisit if/when a 1×8 strip mesh asset is available.
+**Status:** implemented at 16×16 (see the note at the top of this section). The
+one remaining manual step is authoring/uploading the `GoL Strip` mesh per
+[MESH.md](MESH.md); if its faces upload in a different order, adjust `FACE_ORDER`.

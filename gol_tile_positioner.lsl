@@ -1,13 +1,18 @@
-// -- GoL Tile Positioner ------------------------------------
-// Lives inside the "GoL Tile" object in the board's inventory.
-// On rez it receives its cell index via start_param, announces
+// -- GoL Strip Positioner -----------------------------------
+// Lives inside the "GoL Strip" mesh in the board's inventory.
+// On rez it receives its STRIP index via start_param, announces
 // itself, gets the board config from the controller, teleports to
-// its grid slot with llSetRegionPos (no 10m limit, no move loop),
+// its strip slot with llSetRegionPos (no 10m limit, no move loop),
 // then self-deletes once it has been linked into the board.
+//
+// A strip carries STRIP_W cells along local X; STRIPS_PER_ROW =
+// COLS/STRIP_W strips tile each row. Strip index s -> row s/SPR,
+// half s%SPR. The half's X offset from the root (which centers on
+// its own STRIP_W cells) is (half * STRIP_W) cells.
 //
 // CHANNEL MAP (inlined literals):
 //   -77001  assembly: HELLO/INPLACE out, CFG in
-// Version: 0.0.10
+// Version: 0.1.0-mesh
 
 integer gIdx = -1;
 integer gDone = FALSE;   // TRUE once positioned
@@ -39,10 +44,18 @@ default {
         rotation rot   = (rotation)llList2String(parts, 2);
         float cell     = (float)llList2String(parts, 3);
         integer cols   = (integer)llList2String(parts, 4);
-        if (cols <= 0) return;
-        integer gx = gIdx % cols;
-        integer gy = gIdx / cols;
-        vector target = origin + (<(float)gx * cell, (float)gy * cell, 0.0> * rot);
+        integer stripW = (integer)llList2String(parts, 5);
+        if (cols <= 0 || stripW <= 0) return;
+        integer spr = cols / stripW;          // strips per row
+        integer half = gIdx % spr;            // which STRIP_W-wide half of the row
+        integer gy   = gIdx / spr;            // which row
+        // Size the strip to match the board's per-cell spacing, so geometry is
+        // correct even if the mesh uploaded at a different scale (keep its Z).
+        vector cur = llGetScale();
+        llSetScale(<(float)stripW * cell, cell, cur.z>);
+        // The root centers on its own STRIP_W cells, so a strip's X offset is
+        // just (half * STRIP_W) cells; Y offset is (row) cells.
+        vector target = origin + (<(float)(half * stripW) * cell, (float)gy * cell, 0.0> * rot);
         llSetRegionPos(target);
         llSetRot(rot);
         gDone = TRUE;

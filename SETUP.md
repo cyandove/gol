@@ -1,51 +1,54 @@
 # Setting up the Game of Life board in Second Life
 
-This guide walks you through building the board in-world from the two scripts in this repo. It works the same in OpenSimulator. Budget about 10 minutes of setup plus a few minutes of automated linking.
+This guide walks you through building the board in-world from the scripts in this repo. It works the same in OpenSimulator. Budget about 10 minutes of setup plus ~30 seconds of automated linking.
 
-> **Default board:** 15 × 15 tiles (225 prims), each tile 2 m × 2 m, for a 30 m × 30 m board. You can change the tile count later — see [Changing the tile count](#changing-the-tile-count), or just stretch the finished board to any size (see [Resizing the board in-world](#resizing-the-board-in-world)).
+> **Default board:** 16 × 16 cells (256) rendered on **32 strip meshes** (each an 8-cell strip, 16 m × 2 m), for a 32 m × 32 m board (~15 Land Impact). You can stretch the finished board to any size later (see [Resizing the board in-world](#resizing-the-board-in-world)).
+
+> **You must supply a mesh.** The 8-face `GoL Strip` mesh can't be made in LSL — model and upload it first per **[MESH.md](MESH.md)**. Everything below assumes you have it.
 
 ---
 
 ## Before you start
 
-- You need **build rights** on the parcel where you'll assemble the board (it rezzes 224 temporary objects).
-- Pick a clear, flat spot with at least a 30 m × 30 m footprint and some open space above it.
-- Have both scripts ready to paste:
+- You need **build rights** on the parcel where you'll assemble the board (it rezzes 31 temporary strips).
+- Pick a clear, flat spot with at least a 32 m × 32 m footprint and some open space above it.
+- Have the **`GoL Strip` mesh** uploaded (see [MESH.md](MESH.md)) and the scripts ready to paste:
   - `gol_board_controller.lsl`
+  - `gol_assembler.lsl`
   - `gol_tile_positioner.lsl`
 
 ---
 
-## Step 1 — Build the master tile
+## Step 1 — Rez the master strip
 
-1. Rez a **box** prim.
-2. Set its size to exactly **X = 2.0, Y = 2.0, Z = 0.1** (flat square). The Z (thickness) can be whatever you like; only X and Y must match `CELL = 2.0`.
-3. Optionally give it a dark material/texture — live cells are colored and made to glow by the script, so a plain dark surface looks best.
+1. Rez your uploaded **`GoL Strip`** mesh (from [MESH.md](MESH.md)).
+2. Confirm its size is **X = 16.0, Y = 2.0** (8 cells × one cell at `CELL = 2.0`); Z (thickness) can be anything. The positioner also sets this at build time, but the **root** strip is sized by you, so get it right here.
+3. Optionally give it a dark base material — live cells are colored and made to glow by the script, so a plain dark surface looks best.
 4. Name the prim something like `GoL Board`.
 
-This single prim will become the **root** of the finished board.
+This strip becomes the **root** of the finished board — it is strip 0 (row 0, the left half).
 
 ---
 
-## Step 2 — Make the child tile object
+## Step 2 — Make the child strip object
 
-The board clones itself from a copy of this same tile that lives in its inventory.
+The board clones itself from a copy of the strip that lives in its inventory.
 
-1. Take a **copy** of the tile you just built into your inventory (right-click → Take Copy).
-2. Rename that inventory copy to **`GoL Tile`** — spelled and capitalized exactly like that.
-3. Edit the `GoL Tile` object and add the **`gol_tile_positioner.lsl`** script to its contents.
-   - Easiest way: rez the copy, drop the positioner script into it, then take it back and rename it to `GoL Tile` if needed.
-4. Make sure the `GoL Tile` object is **Copy**-enabled (the controller rezzes 224 of them).
+1. Take a **copy** of the strip you just rezzed into your inventory (right-click → Take Copy).
+2. Rename that inventory copy to **`GoL Strip`** — spelled and capitalized exactly like that.
+3. Edit the `GoL Strip` object and add the **`gol_tile_positioner.lsl`** script to its contents.
+   - Easiest way: rez the copy, drop the positioner script into it, then take it back and rename it to `GoL Strip` if needed.
+4. Make sure the `GoL Strip` object is **Copy**-enabled (the assembler rezzes 31 of them).
 
-You now have a `GoL Tile` object containing the positioner script.
+You now have a `GoL Strip` object containing the positioner script.
 
 ---
 
-## Step 3 — Assemble the controller tile
+## Step 3 — Assemble the controller strip
 
-1. Rez your master `GoL Board` tile (from Step 1) where you want the board's **lower-left corner** to sit. The board grows in the +X and +Y directions from this prim, following the prim's rotation.
-2. Drop the **`GoL Tile`** object (from Step 2) into this tile's **inventory** (Contents tab). Confirm it's named exactly `GoL Tile`.
-3. Add the **`gol_board_controller.lsl`** script to this tile's contents.
+1. Rez your master `GoL Board` strip (from Step 1) where you want the board's **lower-left corner region** to sit. The board grows in the +X and +Y directions from this prim, following the prim's rotation. (The root strip is centered on its own 8 cells.)
+2. Drop the **`GoL Strip`** object (from Step 2) into this strip's **inventory** (Contents tab). Confirm it's named exactly `GoL Strip`.
+3. Add both **`gol_board_controller.lsl`** and **`gol_assembler.lsl`** scripts to this strip's contents.
 
 When the controller script starts it will say either *"Touch me to build the board."* (fresh) or quietly rebuild if it detects it's already a full board.
 
@@ -53,13 +56,13 @@ When the controller script starts it will say either *"Touch me to build the boa
 
 ## Step 4 — Build the board
 
-1. **Touch** the tile. As the owner you'll get a dialog: **Build the 15x15 board?**
+1. **Touch** the strip. As the owner you'll get a dialog: **Build the 16x16 board?**
 2. Click **Build**.
-3. Watch the local chat. The controller will:
-   - Rez 224 tiles in a loose stack above the root.
-   - Wait for each to teleport into its grid position.
+3. Watch the local chat. The assembler will:
+   - Rez 31 strips in a loose stack above the root.
+   - Wait for each to size and teleport into its slot.
    - Request **link permission** — click **Yes** when Second Life asks.
-   - Link the tiles one at a time. **Second Life throttles this to about one link per second**, so a full board takes a few minutes. This is a one-time cost.
+   - Link the strips one at a time. **Second Life throttles this to about one link per second**, so 32 strips take roughly half a minute. This is a one-time cost.
 4. When it finishes you'll see: *"Board ready. PAINT mode…"*
 
 > **Don't move or edit the board while it's linking.** Let the process finish. Progress messages appear every 25 links.
@@ -68,11 +71,11 @@ When the controller script starts it will say either *"Touch me to build the boa
 
 ## Step 5 — Use it
 
-Touch any tile **as the owner** to open the menu:
+Touch any cell **as the owner** to open the menu:
 
 | Button | What it does |
 |--------|--------------|
-| **Toggle Cell** | Flips the last tile you touched on/off. |
+| **Toggle Cell** | Flips the last cell you touched on/off. |
 | **Mode** | Cycles **PAINT → LIFE → DRAW → PAINT**. |
 | **Colors** | Cycles the color scheme: **Classic** (solid green) → notecard age heatmaps (default **Dance**, **Neon**) → **Rainbow** (diagonal rainbow that scrolls on its own, even while paused) → back to Classic. |
 | **Step** | Advances exactly one generation. |
@@ -110,46 +113,49 @@ The repo file [`GoL Palettes.txt`](GoL%20Palettes.txt) is a ready-to-paste templ
 
 ## Resizing the board in-world
 
-Once the board is built you can change its physical size like any other object: edit the linkset and drag the stretch handles (or set a size on the root). The number of tiles never changes — they just get larger or smaller. Avatar detection and cell mapping read the board's live scale, so walking on it keeps lining up with the right cells at any size. You can stretch non-uniformly (wider than tall) too.
+Once the board is built you can change its physical size like any other object: edit the linkset and drag the stretch handles (or set a size on the root). The number of strips never changes — they just get larger or smaller. Avatar detection and cell mapping read the board's live scale, so walking on it keeps lining up with the right cells at any size. You can stretch non-uniformly (wider than tall) too.
 
-If you ever reset the script after resizing, it rebuilds its cell map from the current scale automatically — no need to return to the original size.
+If you ever reset the script after resizing, it rebuilds its strip map from the current scale automatically — no need to return to the original size.
 
-## Changing the tile count
+## Changing the board size
 
-Edit the top of `gol_board_controller.lsl` **before** building:
+Edit the top of `gol_board_controller.lsl` **before** building, and mirror the same `COLS`, `STRIP_W`, and `CELL` in `gol_assembler.lsl`:
 
 ```lsl
-integer COLS = 15;     // board is COLS x COLS tiles
-float   CELL = 2.0;    // tile size in meters; MUST match the GoL Tile prim
+integer COLS = 16;     // board is COLS x COLS cells
+integer STRIP_W = 8;   // cells per strip mesh (its 8 material faces)
+integer STRIPS = 32;   // = COLS * COLS / STRIP_W
+float   CELL = 2.0;    // per-cell spacing in meters (set in the assembler)
 ```
 
 Rules:
 
-- **`COLS × COLS` must be ≤ 256** — Second Life allows at most 256 prims per linked object. 15×15 = 225 is a safe default; 16×16 = 256 is the absolute max.
-- If you change **`CELL`**, rebuild the `GoL Tile` prim so its X and Y sizes match exactly, or tiles will overlap or leave gaps.
+- **`COLS` should be a multiple of `STRIP_W` (8)** so rows tile evenly into strips. 16 gives two strips per row (32 strips total). A 24×24 board would be 72 strips.
+- Because cells are faces, the prim count is `COLS × COLS / STRIP_W`, far below Second Life's 256-link cap — so you have far more headroom than the old one-prim-per-cell limit of 15×15.
+- If you change **`CELL`**, the root strip must be sized to `STRIP_W × CELL` (X) by `CELL` (Y); child strips self-size at build time.
 - After changing values, you must reassemble (the old linked board won't match the new size).
 
 ---
 
 ## Troubleshooting
 
-**"Missing object 'GoL Tile' in my inventory."**
-The controller can't find the child object. Confirm the object in the root's Contents is named exactly `GoL Tile` (case-sensitive) and contains the positioner script.
+**"Missing object 'GoL Strip' in my inventory."**
+The assembler can't find the child object. Confirm the object in the root's Contents is named exactly `GoL Strip` (case-sensitive) and contains the positioner script.
 
-**Tiles rez but never take position.**
-The positioner talks to the controller on channel `-77001`. Make sure nothing else in the region is spamming that channel, and that the parcel allows object rezzing and region-say. Each tile retries every 5 seconds, so give it a moment.
+**Strips rez but never take position.**
+The positioner talks to the assembler on channel `-77001`. Make sure nothing else in the region is spamming that channel, and that the parcel allows object rezzing and region-say. Each strip retries every 5 seconds, so give it a moment.
 
-**Linking stops partway / some tiles never link.**
-Linking is slow by design (~1/sec) and can be interrupted by lag or by you editing the board. If it stalls, the simplest fix is to delete the partial board and the stray tiles, then start over with a fresh controller tile. Avoid touching anything mid-assembly.
+**Linking stops partway / some strips never link.**
+Linking is slow by design (~1/sec) and can be interrupted by lag or by you editing the board. If it stalls, the simplest fix is to delete the partial board and the stray strips, then start over with a fresh controller strip. Avoid touching anything mid-assembly.
 
-**Board looks scrambled or cells map to the wrong tiles.**
-This usually means individual tiles were moved (edited) after assembly. Resizing the whole linkset is fine — that's handled automatically. If a tile was nudged out of its grid slot, reset the controller script (or rebuild) so it regenerates the cell→link map from current positions.
+**Board looks scrambled, mirrored, or cells map to the wrong faces.**
+If a whole strip is misplaced, it was likely edited after assembly — reset the controller script (or rebuild) so it regenerates the strip→link map from current positions. If instead cells are **mirrored or shuffled *within* each strip**, the mesh's faces are numbered differently than assumed — fix the `FACE_ORDER` list in `gol_board_controller.lsl` (see [MESH.md](MESH.md)).
 
 **Walking paints the wrong cell after I resized the board.**
-Make sure you stretched the **whole linkset**, not an individual tile (the latter knocks one tile out of alignment). If detection still looks off right after a resize, reset the controller script so it rebuilds the cell map at the new scale.
+Make sure you stretched the **whole linkset**, not an individual strip (the latter knocks a strip out of alignment). If detection still looks off right after a resize, reset the controller script so it rebuilds the strip map at the new scale.
 
 **I reset the script and it didn't ask to rebuild.**
-That's intended: if the object already has `COLS × COLS` prims, the controller assumes it's a finished board and just rebuilds its link map.
+That's intended: if the object already has `STRIPS` prims, the controller assumes it's a finished board and just rebuilds its link map.
 
 **Nothing happens when I set a speed in PAINT/LIFE.**
 Make sure you actually entered a number greater than 0 in the Speed… box, and that you're not on an empty board — generations need live cells (or avatars) to do anything visible.
