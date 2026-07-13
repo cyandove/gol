@@ -21,7 +21,7 @@
 //   link 201 controller -> assembler: BUILD (start assembly)
 //   link 202 assembler -> controller: BUILT (linking done, derive map + start)
 //   link 203 assembler -> controller: ABORT (could not start, e.g. no strip)
-// Version: 0.1.0-mesh
+// Version: 0.1.1-mesh
 
 integer COLS = 16;     // must match gol_board_controller
 float   CELL = 2.0;    // build-time per-cell spacing; must match gol_board_controller
@@ -31,8 +31,8 @@ integer STRIPS = 32;   // = COLS * COLS / STRIP_W : total strip prims (incl. roo
 // -- Assembly state -----------------------------------------
 integer gAsmListen;
 integer gPlaced = 0;
-list    gSeen;             // 8-int bitfield of which tile indices reported in
-list    gTileKeys;         // keys of placed tiles
+list    gSeen;             // 8-int bitfield of which strip indices reported in
+list    gStripKeys;        // keys of placed strips
 
 startBuild() {
     if (llGetInventoryType("GoL Strip") != INVENTORY_OBJECT) {
@@ -41,7 +41,7 @@ startBuild() {
         return;
     }
     gPlaced = 0;
-    gTileKeys = [];
+    gStripKeys = [];
     gSeen = [0, 0, 0, 0, 0, 0, 0, 0];
     gAsmListen = llListen(-77001, "", NULL_KEY, "");
     llOwnerSay("Rezzing " + (string)(STRIPS - 1) + " strips...");
@@ -56,13 +56,13 @@ startBuild() {
 
 linkAll() {
     llOwnerSay("Linking strips. SL forces ~1 second per link, so this takes about half a minute. One-time cost.");
-    integer n = llGetListLength(gTileKeys);
+    integer n = llGetListLength(gStripKeys);
     integer i;
     for (i = 0; i < n; i++) {
-        llCreateLink(llList2Key(gTileKeys, i), TRUE);
+        llCreateLink(llList2Key(gStripKeys, i), TRUE);
         if ((i + 1) % 25 == 0) llOwnerSay("Linked " + (string)(i + 1) + " / " + (string)n);
     }
-    gTileKeys = [];
+    gStripKeys = [];
     llListenRemove(gAsmListen);
     llMessageLinked(LINK_THIS, 202, "", NULL_KEY);   // controller derives map + starts
 }
@@ -89,7 +89,7 @@ default {
             integer word = llList2Integer(gSeen, w);
             if ((word >> b) & 1) return;   // duplicate report
             gSeen = llListReplaceList(gSeen, [word | (1 << b)], w, w);
-            gTileKeys += [id];
+            gStripKeys += [id];
             gPlaced++;
             if (gPlaced == STRIPS - 1) {
                 llOwnerSay("All strips in place. Requesting link permission...");
