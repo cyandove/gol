@@ -1,8 +1,10 @@
 # Modeling the `GoL Strip` mesh in Blender
 
 Step-by-step for building the 8-face strip mesh that [MESH.md](MESH.md) specifies,
-then uploading it to Second Life. Written for **Blender 4.x**. No prior modeling
-needed — the shape is just a flat strip cut into 8 squares.
+then uploading it to Second Life. Written for **Blender 4.x–5.x**, exporting **glTF
+(`.glb`)** — the format Second Life's 2025.05 "glTF Mesh Import" release accepts
+(Blender 5.0 dropped the old Collada `.dae` exporter). No prior modeling needed —
+the shape is just a flat strip cut into 8 squares.
 
 **The one rule that matters:** in Second Life, a mesh's **face numbers come from
 its material-slot order** — the first material slot is face 0, the second is
@@ -50,8 +52,11 @@ You now have **8 square faces** in a row, each 2 × 2 m.
 ## 5. UV unwrap (required for upload)
 
 1. Select all (**A**).
-2. **U → Unwrap**. Second Life refuses meshes with no UV map; a plain unwrap is
-   enough (the script colors faces solidly, so UV layout doesn't matter visually).
+2. **U → Unwrap** (in Blender 4.3+ this appears as **Unwrap Angle Based** — pick
+   that one). Second Life refuses meshes with no UV map; any unwrap is enough. The
+   strip is flat, so all the Unwrap variants (Angle Based / Conformal / Minimum
+   Stretch) give the same result, and the layout is never seen — the script colors
+   faces solidly.
 
 ## 6. Make 8 materials — one per cell, in +X order
 
@@ -62,9 +67,10 @@ sphere icon).
 2. Click the **+** next to the slot list to add a slot, then **+ New** →
    **`cell_1`**. Repeat until you have **8 slots: `cell_0` … `cell_7`**, in that
    order top to bottom. (Slot order = SL face order, so keep them 0→7.)
-3. Optionally give each a **distinct Base Color** for now (e.g. cell_0 red →
-   cell_7 violet). The script overrides colors at runtime, but distinct colors let
-   you **verify face order** after upload. You can flatten them to dark later.
+3. A plain dark Base Color on each slot is fine — the script sets every cell's
+   color at runtime. (SL's glTF importer doesn't carry material colors in yet, so
+   you'll confirm face order **in-world** in step 10, not from the Blender colors.)
+   The **8 slots themselves are what matter** — they become the 8 SL faces.
 4. Now assign each cell face to its slot, **left (−X) to right (+X)**:
    - Enter **Edit Mode** (**Tab**), switch to **Face select** (press **3**).
    - Click the **left-most** face (the one at the **−X** end).
@@ -91,31 +97,43 @@ solid without adding faces:
 *(Skip this if you'd rather keep a flat plane — the strip still works; the
 positioner sets its scale either way.)*
 
-## 8. Export to Collada (.dae)
+## 8. Export to glTF (.glb)
 
 1. Select the strip (**Object Mode**, click it).
-2. **File → Export → Collada (.dae)**.
-3. In the export options (left panel), enable **Selection Only** and **Apply
-   Modifiers**. Name it `GoL_Strip.dae` and export.
+2. **File → Export → glTF 2.0 (.glb/.gltf)**.
+3. In the export options (right panel):
+   - **Format: glTF Binary (.glb)** — SL recommends `.glb`.
+   - **Include → Selected Objects** (on).
+   - **Data → Mesh:** keep **UVs** and **Normals** on (defaults).
+   - Modifiers were already applied in step 7, so nothing else is needed.
+4. Name it `GoL_Strip.glb` and export.
+
+*(On Blender ≤ 4.5 LTS you can still export Collada `.dae` instead — SL accepts
+both — or add a third-party DAE add-on on 5.0+. The glb path below is the simplest.)*
 
 ## 9. Upload to Second Life
 
-1. In the SL viewer: **Build → Upload → Model…** (or *Avatar/Me → Upload → Model*),
-   pick `GoL_Strip.dae`. (Mesh upload costs a small L$ fee.)
+1. In the SL viewer: **Build → Upload → Mesh Model…**, pick `GoL_Strip.glb`. (Mesh
+   upload costs a small L$ fee.)
 2. In the uploader:
    - **Level of Detail:** the defaults are fine for a flat strip.
    - **Physics:** choose a cheap shape (e.g. **Lowest**, or a bounding box) — the
      strip only needs to be walk-on-able, and low physics keeps Land Impact down.
-   - Leave **Include textures** unchecked (the script colors it).
+   - **Materials:** the glTF importer keeps your **8 material slots as 8 faces**
+     (SL caps a sub-mesh at 8 materials — exactly our budget) but doesn't fully
+     import their appearance yet. That's fine: the script colors faces in-world, so
+     you don't need textures. We're also far under the 65,535-vertex/sub-mesh cap.
 3. **Calculate weights & fee**, then **Upload**. The mesh appears in your inventory.
 
 ## 10. Verify face order, then wire it up
 
-1. Rez the uploaded mesh. If you gave the cells distinct colors, confirm they run
-   in order **along +X** (cell_0 at the −X end). If they came out **reversed or
-   shuffled**, don't re-model — just edit `FACE_ORDER` in
-   `gol_board_controller.lsl` to match (e.g. reverse it), per
-   [MESH.md](MESH.md#if-the-uploads-faces-come-out-in-a-different-order).
+1. Rez the uploaded mesh and confirm the faces run **along +X** (cell_0 at the −X
+   end). Since glTF may not bring the colors in, check it in-world: open **Edit →
+   Texture tab → tick "Select Face"**, click each cell, and SL shows the face
+   number — face 0 should be the −X-most cell, rising to 7 at +X. (Or just build
+   the board and watch for a mirrored/scrambled pattern.) If the order is **reversed
+   or shuffled**, don't re-model — edit `FACE_ORDER` in `gol_board_controller.lsl`
+   to match, per [MESH.md](MESH.md#if-the-uploads-faces-come-out-in-a-different-order).
 2. Once the order checks out (optionally recolor all 8 materials to a dark base),
    continue with **[MESH.md → Turning it into the GoL Strip object](MESH.md)** and
    then **[SETUP.md](SETUP.md)** to build the board.
@@ -132,4 +150,4 @@ positioner sets its scale either way.)*
 | Faces | 8 material slots `cell_0…cell_7`, assigned −X → +X |
 | Normals | up (+Z) |
 | UVs | any unwrap (required, not visible) |
-| Export | Collada `.dae`, apply modifiers |
+| Export | glTF Binary `.glb` (modifiers applied; UVs + normals on) |
