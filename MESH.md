@@ -8,6 +8,9 @@ material faces**, which is what keeps the whole board at **~15 Land Impact**
 This one asset must be **modeled and uploaded to Second Life** — it cannot be
 created in LSL. Everything else (assembly, rendering, touch) is in the scripts.
 
+> **Step-by-step Blender walkthrough:** see **[BLENDER.md](BLENDER.md)**. The spec
+> below is the reference; BLENDER.md is the how-to.
+
 ## Specification
 
 Model a **flat 1 × 8 strip of 8 coplanar square quads**:

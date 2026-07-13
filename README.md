@@ -51,6 +51,7 @@ Other features:
 | [`gol_assembler.lsl`](gol_assembler.lsl) | The root strip prim | One-time rez/teleport/link of the 32 strips, then hands the linkset to the controller. |
 | [`gol_tile_positioner.lsl`](gol_tile_positioner.lsl) | The `GoL Strip` object in the root's inventory | On rez, teleports a child strip to its slot, then self-deletes after linking. |
 | [`MESH.md`](MESH.md) | — | Spec for the 8-face `GoL Strip` mesh you must model & upload. |
+| [`BLENDER.md`](BLENDER.md) | — | Step-by-step Blender walkthrough for building that mesh. |
 | [`GoL Palettes.txt`](GoL%20Palettes.txt) | (template) | Example/default color-scheme notecard. Paste into an in-world notecard named `GoL Palettes`. |
 | [`SETUP.md`](SETUP.md) | — | Step-by-step in-world setup instructions. |
 | `VERSION` | — | Current version string. |
