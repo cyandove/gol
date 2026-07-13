@@ -32,6 +32,13 @@ one cell. Second Life supports up to 8 faces per object, which is the whole poin
 of the 8-wide strip. A dark base material reads best — live cells are colored and
 glowed by the script.
 
+If the mesh uploads with glTF/PBR materials (Second Life's glTF importer does
+this), legacy `PRIM_COLOR`/`PRIM_GLOW` would be hidden behind them — so the
+controller clears the glTF material from every face at build time
+(`PRIM_RENDER_MATERIAL … NULL_KEY`), reverting each to legacy where its rendering
+works. Nothing to do in the mesh; just don't be surprised when imported colors
+vanish once the board starts.
+
 > The positioner calls `llSetScale` to force each strip to `STRIP_W*CELL × CELL`
 > at build time, so a slightly-off upload size self-corrects; author close to
 > 16 × 2 anyway so the root prim (which you size by hand) matches.

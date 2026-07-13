@@ -58,7 +58,7 @@
 //   link 201     controller -> assembler: BUILD
 //   link 202     assembler -> controller: BUILT (linking done; derive map + start)
 //   link 203     assembler -> controller: ABORT (assembly could not start)
-// Version: 0.1.0-mesh
+// Version: 0.1.1-mesh
 
 // -- Configuration ------------------------------------------
 integer COLS = 16;     // board is COLS x COLS cells (256), rendered on 8-face
@@ -644,6 +644,29 @@ applyTimer() {
     llSetTimerEvent(t);
 }
 
+// The GoL Strip mesh may upload with glTF/PBR materials on its faces (e.g. the
+// colors set in Blender). Legacy PRIM_COLOR / PRIM_GLOW — which is how this board
+// paints cells — does NOT show through a PBR material, so strip the glTF material
+// from every face once, reverting each to Blinn-Phong where our rendering works.
+// Removing an absent material is a no-op, so this is safe on legacy/plain faces.
+// (Second Life PBR; on OpenSim grids without PBR, PRIM_RENDER_MATERIAL is simply
+// unnecessary — remove this call if such a grid rejects it.)
+clearMaterials() {
+    list params = [];
+    integer count = 0;
+    integer link;
+    integer prims = llGetNumberOfPrims();
+    for (link = 1; link <= prims; link++) {
+        params += [PRIM_LINK_TARGET, link, PRIM_RENDER_MATERIAL, ALL_SIDES, NULL_KEY];
+        if (++count >= 40) {
+            llSetLinkPrimitiveParamsFast(0, params);
+            params = [];
+            count = 0;
+        }
+    }
+    if (count) llSetLinkPrimitiveParamsFast(0, params);
+}
+
 initBoard() {
     gRows = [];
     gAgeStr = "";
@@ -654,6 +677,7 @@ initBoard() {
     for (cell = 0; cell < total; cell++) gAgeStr += "0";   // all cells age 0 (dead)
     gBuilt = TRUE;
     gMode = 0;
+    clearMaterials();   // revert any imported PBR faces to legacy so PRIM_COLOR works
     renderAll();
     applyTimer();
     llOwnerSay("Board ready (free memory: " + (string)llGetFreeMemory()

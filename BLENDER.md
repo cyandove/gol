@@ -67,10 +67,18 @@ sphere icon).
 2. Click the **+** next to the slot list to add a slot, then **+ New** →
    **`cell_1`**. Repeat until you have **8 slots: `cell_0` … `cell_7`**, in that
    order top to bottom. (Slot order = SL face order, so keep them 0→7.)
-3. A plain dark Base Color on each slot is fine — the script sets every cell's
-   color at runtime. (SL's glTF importer doesn't carry material colors in yet, so
-   you'll confirm face order **in-world** in step 10, not from the Blender colors.)
-   The **8 slots themselves are what matter** — they become the 8 SL faces.
+3. Give each slot a **distinct Base Color** (e.g. cell_0 red → cell_7 violet). SL
+   imports these as per-face glTF/PBR colors, so they show on the uploaded mesh —
+   handy for eyeballing face order in step 10. (The script recolors cells at
+   runtime, so the exact colors don't matter for the finished board — see the note
+   below.) The **8 slots themselves are what matter** — they become the 8 SL faces.
+
+   > **PBR vs the script:** those imported colors are *PBR* materials, and the
+   > board paints with legacy `PRIM_COLOR`/`PRIM_GLOW`, which don't show through a
+   > PBR face. The controller handles this: on build it clears the glTF material
+   > from every face (reverting to legacy) before it starts painting. So your
+   > Blender colors are visible on the raw mesh but get replaced the moment the
+   > board initializes — exactly what we want.
 4. Now assign each cell face to its slot, **left (−X) to right (+X)**:
    - Enter **Edit Mode** (**Tab**), switch to **Face select** (press **3**).
    - Click the **left-most** face (the one at the **−X** end).
@@ -127,18 +135,18 @@ both — or add a third-party DAE add-on on 5.0+. The glb path below is the simp
      thin. (The board's avatar detection is position-based, not collision-based, so
      physics only affects standing on it.)
    - **Materials:** the glTF importer keeps your **8 material slots as 8 faces**
-     (SL caps a sub-mesh at 8 materials — exactly our budget) but doesn't fully
-     import their appearance yet. That's fine: the script colors faces in-world, so
-     you don't need textures. We're also far under the 65,535-vertex/sub-mesh cap.
+     (SL caps a sub-mesh at 8 materials — exactly our budget) and imports their
+     base colors as PBR materials. The board later clears those to legacy and
+     paints its own colors, so anything here is just for the face-order check.
+     We're also far under the 65,535-vertex/sub-mesh cap.
 3. **Calculate weights & fee**, then **Upload**. The mesh appears in your inventory.
 
 ## 10. Verify face order, then wire it up
 
-1. Rez the uploaded mesh and confirm the faces run **along +X** (cell_0 at the −X
-   end). Since glTF may not bring the colors in, check it in-world: open **Edit →
-   Texture tab → tick "Select Face"**, click each cell, and SL shows the face
-   number — face 0 should be the −X-most cell, rising to 7 at +X. (Or just build
-   the board and watch for a mirrored/scrambled pattern.) If the order is **reversed
+1. Rez the uploaded mesh. Your per-cell colors show on it, so just **look**: the
+   colors should run in your chosen order **along +X**, with `cell_0` at the −X end
+   rising to `cell_7` at +X. (To double-check a face's number, open **Edit →
+   Texture tab → tick "Select Face"** and click a cell.) If the order is **reversed
    or shuffled**, don't re-model — edit `FACE_ORDER` in `gol_board_controller.lsl`
    to match, per [MESH.md](MESH.md#if-the-uploads-faces-come-out-in-a-different-order).
 2. Once the order checks out (optionally recolor all 8 materials to a dark base),
