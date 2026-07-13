@@ -119,11 +119,13 @@ both — or add a third-party DAE add-on on 5.0+. The glb path below is the simp
    - **Level of Detail:** the defaults are fine for a flat strip.
    - **Physics:** the strip is thin, so SL warns *"one or more dimensions is less
      than 0.5m, only hull-based (analyzed) physics shapes will work correctly."*
-     That's expected — click **Analyze** on the Physics tab to get a hull shape
-     (or, after rezzing, set **Edit → Features → Physics Shape Type → Convex
-     Hull**). Don't use raw **Prim** physics on something this thin. A convex hull
-     is cheap and keeps Land Impact low. (The board's avatar detection is
-     position-based, not collision-based, so physics only affects standing on it.)
+     That's expected. For **"pick a physics model"** choose **Bounding Box** — the
+     strip is a flat slab, so its bounding box *is* the shape: one cheap box hull,
+     no Analyze needed. (If Bounding Box isn't listed, pick **Lowest** then click
+     **Analyze**.) After rezzing you can also confirm **Edit → Features → Physics
+     Shape Type → Convex Hull**. Don't use raw **Prim** physics on something this
+     thin. (The board's avatar detection is position-based, not collision-based, so
+     physics only affects standing on it.)
    - **Materials:** the glTF importer keeps your **8 material slots as 8 faces**
      (SL caps a sub-mesh at 8 materials — exactly our budget) but doesn't fully
      import their appearance yet. That's fine: the script colors faces in-world, so
